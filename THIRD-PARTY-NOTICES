@@ -1,0 +1,98 @@
+Third-party notices for the Fadenstack Python SDK
+
+The fadenstack-sdk package is Apache-2.0 (LICENSE, NOTICE). This file names what others made: what the package
+carries inside it, and the packages pip and uv install with it, which keep their own licences and are not part of
+ours. The versions are those of the repository's lock file; the licence and copyright lines are taken from each
+installed package's metadata and licence files. Where a copyright line is not given here, it is in the package's
+licence file.
+
+====================================================================================================
+== Carried inside the package ==
+
+  nothing
+
+====================================================================================================
+== Installed with the package (not carried inside it) ==
+
+fadenstack-sdk (the core install)
+  httpx2 2.18.0 (BSD-3-Clause)
+    Copyright © 2026 to present Pydantic Services Inc. and individual contributors; Copyright © 2019, Encode OSS Ltd.
+  anyio 4.16.0 (MIT)
+    Copyright (c) 2018 Alex Grönholm
+  idna 3.21 (BSD-3-Clause)
+    Copyright (c) 2013-2026, Kim Davies and contributors.
+  typing-extensions 4.16.0 (PSF-2.0)
+    Copyright: see the package's licence file
+  httpcore2 2.18.0 (BSD-3-Clause)
+    Copyright © 2026 to present Pydantic Services Inc. and individual contributors; Copyright © 2020, Encode OSS Ltd.
+  h11 0.16.0 (MIT)
+    Copyright (c) 2016 Nathaniel J. Smith and other contributors
+  truststore 0.10.5 (MIT)
+    Copyright (c) 2022 Seth Michael Larson
+  platformdirs 4.14.9 (MIT)
+    Copyright (c) 2010-202x The platformdirs developers
+  pydantic 2.14.4 (MIT)
+    Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.
+  pydantic-core 2.50.5 (MIT)
+    Copyright (c) 2022 Samuel Colvin
+  annotated-types 0.8.0 (MIT)
+    Copyright (c) 2022 the contributors
+  typing-inspection 0.4.5 (MIT)
+    Copyright (c) Pydantic Services Inc. 2025 to present
+  httpx2-jsfetch 1.0 (BSD-3-Clause), only where httpx2 runs in a browser (Python 3.12 or later on Emscripten)
+    Copyright © 2026 to present Pydantic Services Inc. and individual contributors; Copyright © 2019, Encode OSS Ltd.
+
+fadenstack-sdk (the core install), the system keyring
+  keyring and what it brings are dependencies of the core install on every platform except Windows.
+  keyring 25.7.0 (MIT), every platform except Windows
+    Copyright: see the package's licence file
+  importlib-metadata 10.2.0 (Apache-2.0), brought by keyring
+    Copyright: see the package's licence file
+  lazy-importer 0.1.0 (Apache-2.0), brought by importlib-metadata
+    Copyright: see the package's licence file
+  zipp 4.1.2 (MIT), brought by importlib-metadata
+    Copyright: see the package's licence file
+  jaraco.classes 3.4.0 (MIT), brought by keyring
+    Copyright: see the package's licence file
+  more-itertools 11.2.1 (MIT), brought by jaraco.classes and jaraco.functools
+    Copyright (c) 2012 Erik Rose
+  jaraco.context 6.1.2 (MIT), brought by keyring
+    Copyright: see the package's licence file
+  backports.tarfile 1.2.0 (MIT), brought by jaraco.context, Python before 3.12 only
+    Copyright: see the package's licence file
+  jaraco.functools 4.6.0 (MIT), brought by keyring
+    Copyright: see the package's licence file
+  jeepney 0.9.0 (MIT), Linux only, brought by keyring
+    Copyright (c) 2017 Thomas Kluyver
+  secretstorage 3.5.0 (BSD-3-Clause), Linux only, brought by keyring
+    Copyright 2012-2025 Dmitry Shachnev
+  cryptography 51.0.1 (Apache-2.0 OR BSD-3-Clause), Linux only, brought by secretstorage
+    Copyright (c) Individual contributors. (the BSD licence file)
+  cffi 2.1.1 (MIT-0), brought by cryptography
+    Copyright: see the package's licence file
+  pycparser 3.12 (BSD-3-Clause), brought by cffi
+    Copyright (c) 2008-2027, Eli Bendersky
+
+====================================================================================================
+== Installed with the optional extras (direct dependencies only) ==
+
+  Each extra brings more packages of its own; only the direct dependencies are named here.
+
+fadenstack-sdk[mcp]
+  mcp 2.3.0 (MIT)
+    Copyright (c) 2024 Anthropic, PBC
+
+fadenstack-sdk[provenance]
+  c2pa-python 0.39.1 (MIT OR Apache-2.0)
+    Copyright: see the package's licence file
+  rfc3161-client 1.0.9 (Apache-2.0)
+    Copyright: see the package's licence file
+  cryptography 51.0.1 (Apache-2.0 OR BSD-3-Clause)
+    Copyright (c) Individual contributors. (the BSD licence file)
+
+fadenstack-sdk[maf]
+  agent-framework-core 1.26.0 (MIT)
+    Copyright (c) Microsoft Corporation.
+
+fadenstack-sdk[testing]
+  nothing but fadenstack-sdk
