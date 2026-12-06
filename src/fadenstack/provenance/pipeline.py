@@ -21,7 +21,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, TypeVar
+from typing import Final, NoReturn, TypeVar
 
 from fadenstack.agents.approvals import js_trim
 from fadenstack.client import (
@@ -275,10 +275,12 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
     an id the server does not know); the host inserts it; the markers attach their marks and say whether they held; the
     placement is recorded and reported -- which layers held, and why the others did not. With the policy's `on_missing:
     refuse`, content a needed layer is not possible for is not placed, nothing is signed or reported, and the refusal is
-    recorded and told to the user. An insert that fails after the record was signed is reported as not written (`written:
-    false`, its error's name as `failure`) with every layer not applied, so the server's placements match its records, and its
-    error is raised on. A call whose declared output says it writes no content (`declares_no_content`, no `edit_kind` in the
-    request) is put in as it is: not marked, not reported. TypeScript: `placeContent`."""
+    recorded and told to the user; when a needed layer's markers fail to prepare the content, the record is signed already, so
+    that refusal is also reported as not written, as a failed insert is. An insert that fails after the record was signed is
+    reported as not written (`written: false`, its error's name as `failure`) with every layer not applied, so the server's
+    placements match its records, and its error is raised on. A call whose declared output says it writes no content
+    (`declares_no_content`, no `edit_kind` in the request) is put in as it is: not marked, not reported. TypeScript:
+    `placeContent`."""
     _check_request(request)
     sink = request.sink
     media_type = request.media_type
@@ -409,6 +411,7 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
         )
 
     failures: dict[int, str] = {}
+    failed_insert: _FailedInsert | None = None
     marked = MarkableContent(content=content, media_type=media_type, sink=sink)
     if record is not None:
         for index, marker in enumerate(markers):
@@ -421,30 +424,35 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
                 failures[index] = _error_name(error)
         # PARITY: TypeScript and .NET insert the content anyway and report the mark as missing afterwards, so with
         # `on_missing: refuse` content a required layer failed to prepare for is placed unmarked. Here it is refused, before
-        # anything reaches the host (the same refusal and text as for a layer known to be impossible).
+        # anything reaches the host (the same refusal and text as for a layer known to be impossible). The record is signed by
+        # now, so the refusal is reported as a placement with nothing applied, as a failed insert is: the server never holds a
+        # signed record without its outcome.
         if policy.on_missing == OnMissing.REFUSE:
             lost = _unprepared_layers(markers, failures, needs)
             if lost:
-                await _refuse(ctx, base, lost)
+                refused = await _refusal(ctx, base, lost)
+                failed_insert = _FailedInsert(
+                    error=refused, detail="not placed: refused", failure=placement_failure(type(refused).__name__)
+                )
     result: T | None = None
-    failed_insert: _FailedInsert | None = None
-    try:
-        result = await settle(insert(marked))
-    except Exception as error:
-        # Without a record nothing was signed to leave behind; with one, the placement is reported as nothing applied.
-        if record is None:
-            raise
-        failed_insert = _FailedInsert(
-            error=error, detail=f"insert failed: {_error_name(error)}", failure=placement_failure(type(error).__name__)
-        )
-    except asyncio.CancelledError as error:
-        # The turn was cancelled in the host's insert: with a record the placement is reported as nothing applied (TypeScript
-        # does the same on its abort), and the cancel goes on.
-        if record is None:
-            raise
-        failed_insert = _FailedInsert(
-            error=error, detail=f"insert failed: {_error_name(error)}", failure=placement_failure(type(error).__name__)
-        )
+    if failed_insert is None:
+        try:
+            result = await settle(insert(marked))
+        except Exception as error:
+            # Without a record nothing was signed to leave behind; with one, the placement is reported as nothing applied.
+            if record is None:
+                raise
+            failed_insert = _FailedInsert(
+                error=error, detail=f"insert failed: {_error_name(error)}", failure=placement_failure(type(error).__name__)
+            )
+        except asyncio.CancelledError as error:
+            # The turn was cancelled in the host's insert: with a record the placement is reported as nothing applied
+            # (TypeScript does the same on its abort), and the cancel goes on.
+            if record is None:
+                raise
+            failed_insert = _FailedInsert(
+                error=error, detail=f"insert failed: {_error_name(error)}", failure=placement_failure(type(error).__name__)
+            )
     outcomes: list[_Outcome] = []
     if record is not None and failed_insert is not None:
         # Every marker's layer, not applied, by the method it reports; the watermark by its own method, as below.
@@ -683,8 +691,14 @@ async def _finish(settings: PipelineSettings, ctx: PlaceContext, result: T | Non
     )
 
 
-async def _refuse(ctx: PlaceContext, base: _Base, missing: Sequence[MissingLayer]) -> None:
+async def _refuse(ctx: PlaceContext, base: _Base, missing: Sequence[MissingLayer]) -> NoReturn:
     """Records the refusal, tells the user, and raises it with why in words the model can pass on. Nothing is reported."""
+    raise await _refusal(ctx, base, missing)
+
+
+async def _refusal(ctx: PlaceContext, base: _Base, missing: Sequence[MissingLayer]) -> ProvenanceRefusedError:
+    """Records the refusal and tells the user; returns the error, with why in words the model can pass on, for the caller to
+    raise."""
     message = refusal_message(missing)
     if ctx.record is not None:
         await ctx.record(
@@ -702,7 +716,7 @@ async def _refuse(ctx: PlaceContext, base: _Base, missing: Sequence[MissingLayer
         )
     if ctx.notice is not None:
         await ctx.notice(GovernanceNotice(outcome="provenance_refused", stage="tool", category="provenance", message=message))
-    raise ProvenanceRefusedError(message, missing)
+    return ProvenanceRefusedError(message, missing)
 
 
 def refusal_message(missing: Sequence[MissingLayer]) -> str:

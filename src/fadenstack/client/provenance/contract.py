@@ -338,7 +338,8 @@ class ProvenancePolicy(_Wire):
     on_missing: OnMissing | None = None
     """What a placement does when a layer the content needs is not possible: record it (default), or refuse."""
     short_text_tokens: int | None = None
-    """Text shorter than this (in tokens) is exempt."""
+    """Text shorter than this (in tokens) needs no watermark; its other layers are still needed. (TypeScript's comment says
+    "is exempt", but its pipeline, as this one, only drops the watermark for it.)"""
     exempt_edit_kinds: tuple[EditKind, ...] | None = None
     internal_technical: bool | None = None
     """The internal technical output switch (guidelines para 87), per agent."""

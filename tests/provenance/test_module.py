@@ -881,8 +881,15 @@ async def test_with_refuse_a_layer_whose_only_marker_failed_to_prepare_is_refuse
     assert r.entries(ProvenanceEntryTypes.REFUSED)[0].data["missing"] == [
         {"layer": "metadata", "method": "html-attribute", "reason": None}
     ]
-    assert r.gateway.placements == []
-    assert r.entries(ProvenanceEntryTypes.PLACED) == []
+    # The record was signed before the markers prepared the content, so the placement is reported as not written, as a failed
+    # insert is: the server holds no signed record without its outcome.
+    [placement] = r.gateway.placements
+    report = _dump(placement.report)
+    assert [report["written"], report["failure"]] == [False, "ProvenanceRefusedError"]
+    layers = cast("list[dict[str, object]]", r.entries(ProvenanceEntryTypes.PLACED)[0].data["layers"])
+    assert layers
+    assert all(layer["applied"] is False for layer in layers)
+    assert {layer["detail"] for layer in layers if layer.get("detail")} == {"not placed: refused"}
 
 
 async def test_without_refuse_a_marker_that_failed_to_prepare_is_placed_and_reported_missing() -> None:
