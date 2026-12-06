@@ -34,6 +34,8 @@ from typing import Any, Final, cast
 import httpx2
 
 from fadenstack.mcp.import_config import (
+    _MAX_DEPTH,  # pyright: ignore[reportPrivateUsage]
+    _depth,  # pyright: ignore[reportPrivateUsage]
     _reject_constant,  # pyright: ignore[reportPrivateUsage]
     _strip_jsonc,  # pyright: ignore[reportPrivateUsage]
     free_label,
@@ -265,7 +267,6 @@ class McpImportResult:
 _MAX_BYTES: Final = 1024 * 1024
 _MAX_BYTES_CLAUDE_CODE: Final = 32 * 1024 * 1024
 """Claude Code keeps its whole history and every project's settings in `~/.claude.json`, far bigger than a server list."""
-_MAX_DEPTH: Final = 32
 _INPUT: Final = re.compile(r"\$\{input:[^}]*\}")
 _PLACEHOLDER: Final = re.compile(r"\$\{[^}]*\}")
 _KNOWN: Final = frozenset({"type", "command", "args", "env", "cwd", "url", "httpUrl", "serverUrl", "headers", "disabled", "name"})
@@ -286,23 +287,6 @@ _NAMES: Final = {
 def source_name(source: McpImportSource) -> str:
     """The program's name, which is also the entry's origin (`imported_from`). .NET: `McpImporter.Name`."""
     return _NAMES.get(source, ".mcp.json")
-
-
-def _depth(value: object) -> int:
-    """How deeply objects and arrays are nested (a bare value is 0)."""
-    deepest = 0
-    pending: list[tuple[object, int]] = [(value, 0)]
-    while pending:
-        item, level = pending.pop()
-        if isinstance(item, dict):
-            children: Iterable[object] = cast("dict[str, object]", item).values()
-        elif isinstance(item, list):
-            children = cast("list[object]", item)
-        else:
-            continue
-        deepest = max(deepest, level + 1)
-        pending.extend((child, level + 1) for child in children)
-    return deepest
 
 
 def _json_text(value: object) -> str:

@@ -429,6 +429,21 @@ def test_json_nested_deeper_than_the_interpreter_reads_is_not_json() -> None:
     assert raised.value.problem == McpConfigProblem.IMPORT_NOT_JSON
 
 
+@pytest.mark.parametrize(("levels", "read"), [(32, True), (33, False)])
+def test_json_is_read_up_to_32_levels_deep_on_every_interpreter(levels: int, read: bool) -> None:
+    """.NET's import reads up to 32 levels (`MaxDepth = 32`); from Python 3.14 `json` alone reads as deep as the C stack allows,
+    which differs between Windows and Linux or macOS."""
+    nested = "[" * (levels - 1) + "]" * (levels - 1)
+    text = '{"mcpServers":{"a":{"url":"https://example.com/mcp"}},"x":' + nested + "}"
+
+    if read:
+        assert [s.label for s in parse_mcp_config(text).servers] == ["a"]
+    else:
+        with pytest.raises(McpConfigError) as raised:
+            parse_mcp_config(text)
+        assert raised.value.problem == McpConfigProblem.IMPORT_NOT_JSON
+
+
 def test_a_schema_nested_thousands_deep_is_cut_and_the_tool_is_kept() -> None:
     deep: Any = {"type": "string", "description": "leaf"}
     for _ in range(5000):

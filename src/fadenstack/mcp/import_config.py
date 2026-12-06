@@ -7,6 +7,10 @@ environment as written (a `${input:...}` placeholder emptied, any other kept as 
 absolute path, and the server off and not reviewed like every imported server. A command that breaks a rule of
 `validator.validate_program` is skipped as `invalid` with the rule. Nothing starts, and nothing is hashed or looked up, until the
 person saves the server (the store pins it) and switches it on.
+
+PARITY: JSON nested deeper than 32 levels is "not JSON", as .NET's import reads it (`System.Text.Json` with `MaxDepth = 32`).
+TypeScript has no such limit. Without it the answer would depend on the interpreter: from Python 3.14 `json` reads as deep as
+the C stack allows, which differs between Windows and Linux or macOS.
 """
 
 from __future__ import annotations
@@ -199,6 +203,27 @@ def _reject_constant(name: str) -> object:
     raise ValueError(name)  # JSON has no NaN or Infinity
 
 
+_MAX_DEPTH: Final = 32
+"""How deeply objects and arrays may nest. .NET: `JsonDocumentOptions.MaxDepth` of `McpImport`."""
+
+
+def _depth(value: object) -> int:
+    """How deeply objects and arrays are nested (a bare value is 0). Without recursion, so any depth `json` read is measured."""
+    deepest = 0
+    pending: list[tuple[object, int]] = [(value, 0)]
+    while pending:
+        item, level = pending.pop()
+        if isinstance(item, dict):
+            children: Iterable[object] = cast("dict[str, object]", item).values()
+        elif isinstance(item, list):
+            children = cast("list[object]", item)
+        else:
+            continue
+        deepest = max(deepest, level + 1)
+        pending.extend((child, level + 1) for child in children)
+    return deepest
+
+
 def _is_object(value: object) -> bool:
     return isinstance(value, dict)
 
@@ -296,6 +321,8 @@ def parse_mcp_config(  # noqa: PLR0915 - one pass, as the TypeScript reader is
         # PARITY: JSON nested deeper than the interpreter reads is "not JSON", as TypeScript's bare `catch` has it for a
         # `RangeError`.
         raise McpConfigError("The text is not JSON.", McpConfigProblem.IMPORT_NOT_JSON) from None
+    if _depth(root) > _MAX_DEPTH:
+        raise McpConfigError("The text is not JSON.", McpConfigProblem.IMPORT_NOT_JSON)  # see the module docstring
     found = _table_of(root)
     if found is None:
         raise McpConfigError("There is no 'mcpServers' or 'servers' entry in the text.", McpConfigProblem.IMPORT_NO_LIST)
