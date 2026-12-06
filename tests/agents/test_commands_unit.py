@@ -1,5 +1,5 @@
 """Added for the port: explicit host-command input as strict JSON, directly. TypeScript tests it through a whole agent
-(`test/commands.test.ts`, which needs `setup()` from `test/helpers.ts`, not ported yet): the text is sorted, compact and
+(`test/commands.test.ts`, ported in `test_commands.py`): the text is sorted, compact and
 refuses anything that is not a JSON value, so what the person reviewed is what runs. The number cases are JavaScript's
 `String(number)`."""
 

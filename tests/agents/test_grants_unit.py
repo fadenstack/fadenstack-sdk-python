@@ -6,12 +6,7 @@ over the same fake server.
 From TypeScript: "cuts the reason at a character's end" (`test/bypass.test.ts`): the cut itself. A limit counts code points here
 (PORTING.md section 4), so the cut is 500 characters and the emoji of TypeScript's case, whole, is kept or cut as one.
 
-Not yet ported (these need a whole agent: a session, `start_bypass`, `offer_work`, `FadenstackAgent.stop_all`, the stages):
-- everything in `test/grants.test.ts` and `test/grantsServer.test.ts` that goes through a chat session (the cards, the
-  covered calls of a turn, the "Allow always" interplay, `offer_work`, the stop of a turn)
-- everything in `test/bypass.test.ts` that goes through a session (`start_bypass`, the marker, the turn in Bypass, the report of
-  a turn), and its last case's second half (`grant_bypass` through `s.agent.grants` with a session's id), which is here
-  (`test_cuts_a_long_reason_in_the_request`)
+The cases that go through a whole agent are in `test_grants.py`, `test_grants_server.py` and `test_bypass.py`.
 
 Added for the port: the card's values, `snapshot`, the check of a call against a time grant and a stretch of work, the way a
 Bypass is made (the step-up handler, the retry of a stale proof, the refusals), `StepUpProofs` and `BypassSignInError`.

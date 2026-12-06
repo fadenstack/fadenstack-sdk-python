@@ -2,14 +2,6 @@
 `test/reasoning.test.ts` ("the levels a profile offers"; the IndexedDB cases do not apply). .NET: `ReasoningTests.cs` (the
 levels, the server's maximum and the store's file cases).
 
-Not yet ported: every case that runs an agent (`The_agent_reads_the_maximum_from_its_profile_ui`, the precedence cases from
-`With_nothing_set_the_level_is_auto` to `Forgetting_the_choice_goes_back_to_the_apps_setting`, what a request carries from
-`Auto_sends_no_field` to `The_turn_start_entry_records_the_effort_and_no_client_event_carries_it`, and the ones of "kept per
-person and per agent" that start an agent: `The_choice_survives_a_new_agent_instance`,
-`Another_person_on_the_device_does_not_get_it`,
-`Each_agent_keeps_its_own_choice`, `Without_a_principal_it_is_kept_in_the_shared_folder`, `A_damaged_file_means_no_choice`,
-`Deleting_the_persons_data_takes_the_choice_along`) need the agent and its session; the store's side of each is tested here.
-
 Added for the port: the file's bytes as .NET writes them and reads them, `reasoning_level_of`, `reasoning_record`, `cap`,
 `offers`, `MemoryReasoningStore`.
 """
@@ -22,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from fadenstack.agents.agent import FadenstackAgent
+from fadenstack.agents.approval_store import MemoryApprovalStore
 from fadenstack.agents.reasoning import (
     REASONING_LEVELS,
     FileReasoningStore,
@@ -35,10 +29,16 @@ from fadenstack.agents.reasoning import (
     reasoning_record,
     reasoning_wire,
 )
+from fadenstack.agents.session_store import MemorySessionStore
 from fadenstack.agents.store_support import lists_agents
+from fadenstack.agents.transcript import EntryTypes
 from fadenstack.agents.user_data import PrincipalIds, user_data_folder
 from fadenstack.client.chat.types import ReasoningEffort
 from fadenstack.client.storage import paths
+from fadenstack.testing import FakeAgent, FakeGateway
+from fadenstack.testing.fake_gateway import FakeReply
+
+from .agent_level_support import USERS, agent_for, efforts, gateway_with, signed_in_as
 
 AUTO, OFF, LOW, MEDIUM, HIGH = (
     ReasoningLevel.AUTO,
@@ -313,3 +313,210 @@ async def test_the_memory_store_keeps_picks_for_the_run() -> None:
     await store.set("docs", None)
     assert await store.get("docs") is None
     assert await store.agents() == ["mail"]
+
+
+# -- the agent's level (TypeScript: "the agent's level"; its IndexedDB is the person's preferences file) ------------------------
+
+
+def ui_of(reasoning: object) -> dict[str, object]:
+    return {"ui": {"reasoning": reasoning}}
+
+
+def preferences_of(tmp_path: Path, user: str = "user-1") -> Path:
+    return person_folder(tmp_path, user)
+
+
+async def test_is_auto_with_nothing_set_and_the_apps_setting_beats_auto() -> None:
+    plain = await agent_for(gateway_with())
+    await plain.start()
+    assert (plain.reasoning, plain.reasoning_choice) == (AUTO, None)
+    app = await agent_for(gateway_with(), "anna@example.com", lambda b: b.use_reasoning(ReasoningEffort.MEDIUM))
+    await app.start()
+    assert app.reasoning is MEDIUM
+
+
+async def test_the_persons_pick_beats_the_apps_setting_and_forgetting_it_goes_back() -> None:
+    agent = await agent_for(gateway_with(), "anna@example.com", lambda b: b.use_reasoning(ReasoningEffort.HIGH))
+    assert await agent.set_reasoning(LOW) is LOW
+    assert agent.reasoning_choice is LOW
+    assert await agent.set_reasoning(AUTO) is AUTO
+    assert await agent.set_reasoning(None) is HIGH
+    await agent.dispose()
+
+
+async def test_does_not_take_a_pick_above_the_maximum() -> None:
+    agent = await agent_for(gateway_with(ui_of({"max": "low"})))
+    assert await agent.set_reasoning(HIGH) is AUTO
+    assert agent.reasoning_choice is None
+    await agent.dispose()
+
+
+async def test_lowers_the_apps_setting_to_the_maximum_and_auto_means_the_maximum() -> None:
+    gateway = gateway_with(ui_of({"max": "medium"}))
+    app = await agent_for(gateway, "anna@example.com", lambda b: b.use_reasoning(ReasoningEffort.HIGH))
+    await app.start()
+    assert app.reasoning is MEDIUM
+    auto = await agent_for(gateway)
+    session = await auto.start_session()
+    assert session.reasoning is AUTO
+    await session.send("Hi")
+    assert efforts(gateway) == ["medium"]
+
+
+async def test_a_session_set_to_auto_itself_sends_the_maximum_and_a_level_above_it_the_maximum_too() -> None:
+    gateway = gateway_with(ui_of({"max": "medium"}))
+    agent = await agent_for(gateway)
+    session = await agent.start_session()
+    session.reasoning = AUTO
+    await session.send("One")
+    session.reasoning = HIGH
+    assert session.reasoning is MEDIUM  # above the maximum: shows it
+    await session.send("Two")
+    assert efforts(gateway) == ["medium", "medium"]
+
+
+async def test_shows_and_sends_the_maximum_for_a_stored_pick_above_a_lowered_maximum_which_is_kept_as_it_was_picked() -> None:
+    first = await agent_for(gateway_with())
+    await first.set_reasoning(HIGH)
+    await first.dispose()
+    gateway = gateway_with(ui_of({"max": "low"}))
+    later = await agent_for(gateway)
+    await later.start()
+    assert (later.reasoning_choice, later.reasoning) == (HIGH, LOW)
+    session = await later.start_session()
+    assert session.reasoning is LOW
+    await session.send("Hi")
+    assert efforts(gateway) == ["low"]
+
+
+async def test_off_always_goes_out_as_none_even_with_a_maximum() -> None:
+    gateway = gateway_with(ui_of({"max": "low"}))
+    agent = await agent_for(gateway)
+    await agent.set_reasoning(OFF)
+    await (await agent.start_session()).send("Hi")
+    assert efforts(gateway) == ["none"]
+
+
+async def test_auto_sends_no_field() -> None:
+    gateway = gateway_with()
+    agent = await agent_for(gateway)
+    await (await agent.start_session()).send("Hi")
+    assert "reasoning_effort" not in gateway.model_calls[0].body
+
+
+@pytest.mark.parametrize(("level", "wire"), [(OFF, "none"), (LOW, "low"), (MEDIUM, "medium"), (HIGH, "high")])
+async def test_a_level_goes_out_as_its_wire_name(level: ReasoningLevel, wire: str) -> None:
+    gateway = gateway_with()
+    agent = await agent_for(gateway)
+    session = await agent.start_session()
+    session.reasoning = level
+    await session.send("Hi")
+    assert efforts(gateway) == [wire]
+
+
+async def test_the_apps_extra_high_goes_out_as_it_was_set() -> None:
+    gateway = gateway_with()
+    agent = await agent_for(gateway, "anna@example.com", lambda b: b.use_reasoning(ReasoningEffort.XHIGH))
+    await (await agent.start_session()).send("Hi")
+    assert efforts(gateway) == ["xhigh"]
+
+
+async def test_a_new_session_starts_from_the_pick_and_a_change_applies_from_the_next_message() -> None:
+    gateway = gateway_with()
+    agent = await agent_for(gateway)
+    await agent.set_reasoning(HIGH)
+    session = await agent.start_session()
+    assert session.reasoning is HIGH
+    await session.send("First")
+    await agent.set_reasoning(OFF)
+    session.reasoning = OFF
+    await session.send("Second")
+    assert efforts(gateway) == ["high", "none"]
+
+
+async def test_a_session_that_follows_the_agent_picks_up_a_change_at_its_next_message() -> None:
+    gateway = gateway_with()
+    agent = await agent_for(gateway)
+    session = await agent.start_session()
+    await session.send("First")
+    await agent.set_reasoning(LOW)
+    await session.send("Second")
+    assert efforts(gateway) == [None, "low"]
+
+
+async def test_the_turn_start_entry_records_the_effort_and_no_client_event_carries_it() -> None:
+    gateway = gateway_with()
+    agent = await agent_for(gateway)
+    session = await agent.start_session()
+    session.reasoning = MEDIUM
+    await session.send("Hi")
+    await agent.flush()
+    start = next(e for e in session.transcript if e.type == EntryTypes.TURN_START)
+    assert start.data["reasoning_effort"] == "medium"
+    assert "reasoning" not in json.dumps(gateway.reported)
+
+
+async def test_the_pick_survives_a_new_agent_instance_in_the_persons_own_folder(tmp_path: Path) -> None:
+    gateway = gateway_with()
+    first = await agent_for(gateway)
+    await first.set_reasoning(HIGH)
+    await first.dispose()
+    assert (preferences_of(tmp_path) / "reasoning.json").is_file()
+    second = await agent_for(gateway)
+    await second.start()
+    assert second.reasoning_choice is HIGH
+    assert (await second.start_session()).reasoning is HIGH
+
+
+async def test_another_person_on_the_device_does_not_get_the_pick() -> None:
+    gateway = gateway_with()
+    anna = await agent_for(gateway, "anna@example.com")
+    await anna.set_reasoning(HIGH)
+    await anna.dispose()
+    ben = await agent_for(gateway, "ben@example.com")
+    await ben.start()
+    assert ben.reasoning_choice is None
+
+
+async def test_each_agent_keeps_its_own_pick_of_the_person() -> None:
+    two = FakeGateway(
+        users=USERS,
+        principal=True,
+        agents=[FakeAgent(slug="docs"), FakeAgent(slug="mail")],
+        model=lambda _r: FakeReply(text="Hello."),
+    )
+    docs = await agent_for(two)
+    await docs.set_reasoning(LOW)
+    client = await signed_in_as(two, "anna@example.com", "mail")
+    mail = FadenstackAgent.create_builder().use_client(client).use_session_store(MemorySessionStore()).build()
+    await mail.start()
+    assert mail.reasoning_choice is None
+    await mail.set_reasoning(HIGH)
+    await docs.dispose()
+    again = await agent_for(two)
+    await again.start()
+    assert again.reasoning_choice is LOW
+
+
+async def test_a_damaged_file_means_no_pick_for_the_agent(tmp_path: Path) -> None:
+    gateway = gateway_with()
+    first = await agent_for(gateway)
+    await first.set_reasoning(HIGH)
+    await first.dispose()
+    (preferences_of(tmp_path) / "reasoning.json").write_text('{"docs":"loud"}', encoding="utf-8")
+    second = await agent_for(gateway)
+    await second.start()
+    assert second.reasoning_choice is None
+
+
+async def test_a_host_that_keeps_both_stores_itself_keeps_the_pick_for_the_run_only_its_own_reasoning_store_is_used(
+    tmp_path: Path,
+) -> None:
+    gateway = gateway_with()
+    store = MemoryReasoningStore()
+    agent = await agent_for(gateway, "anna@example.com", lambda b: b.use_reasoning_store(store))
+    await agent.set_reasoning(MEDIUM)
+    assert await store.get("docs") is MEDIUM
+    other = await agent_for(gateway, "anna@example.com", lambda b: b.use_approval_store(MemoryApprovalStore()))
+    await other.set_reasoning(LOW)
+    assert not (preferences_of(tmp_path) / "reasoning.json").exists()

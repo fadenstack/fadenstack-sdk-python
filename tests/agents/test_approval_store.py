@@ -8,11 +8,11 @@ Adaptations: the TypeScript tests read and change an IndexedDB database behind t
 .NET SDK's files (`<agent>.json`, `approvals-seal.key`), as the .NET tests do. A protector that XORs the bytes (the .NET
 tests' `FakeEncryptingProtector`) makes the files readable by the test.
 
-Not yet ported:
-- "writes an earlier SDK's plain records back encrypted" (TypeScript): there are no plain IndexedDB rows to move.
-- "Allow always answers only a tool from the same source and server" and "keeps where the tool comes from" (.NET
-  `F08ApprovalTests`) and the approval cases of `DataRightsTests`, `MyDataScopeTests` and `UserStorageTests`: they need a whole
-  agent. The first is tested on `approval_covers` here.
+Not portable: "writes an earlier SDK's plain records back encrypted" (TypeScript): there are no plain IndexedDB rows to move.
+The approval cases of `DataRightsTests`, `MyDataScopeTests` and `UserStorageTests` run a whole agent: they are in
+`test_data_rights_agent.py`, `test_my_data_scope_agent.py` and `test_user_stores.py`. ("Allow always answers only a tool from the
+same source and server" and "keeps where the tool comes from" (.NET `F08ApprovalTests`) are in `test_f08.py`; the first is also
+tested on `approval_covers` here.)
 
 Added for the port (at the end): files that are exactly the bytes the .NET SDK writes (the key, the sealed array, a time with
 seven digits or an offset); `approval_covers`; the memory store's replacement rule; the problem handler; `agents`.

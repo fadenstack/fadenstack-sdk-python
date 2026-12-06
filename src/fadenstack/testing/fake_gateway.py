@@ -1935,7 +1935,7 @@ class FakeGateway:
     def _calls(self, reply: FakeReply) -> list[Wire]:
         return [
             {
-                "id": c.get("id") or f"call_{self._next()}",
+                "id": given if (given := c.get("id")) is not None else f"call_{self._next()}",  # TypeScript `??`: "" stays
                 "type": "function",
                 "function": {
                     "name": c["name"],

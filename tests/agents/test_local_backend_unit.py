@@ -2,8 +2,7 @@
 picked, and what it has no server for. TypeScript tests it through a whole agent (`test/standalone.test.ts`, which builds one with
 `setup()` of `test/helpers.ts`); `AgentBuilder.use_local_profile` and `FadenstackAgent` are skeletons in this port.
 
-Not yet ported (these need a whole agent): everything in `test/standalone.test.ts` and `test/standaloneKeys.test.ts` that builds a
-standalone agent (the builder, the sessions, the machine policy's narrowing of the profile).
+The cases that build a whole standalone agent are in `test_standalone.py` (and `test_user_data.py` for `standaloneKeys`).
 
 Added for the port: every case here.
 """

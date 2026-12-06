@@ -6,25 +6,23 @@ TypeScript: `test/compaction.test.ts`.
 Adaptations: a length counts code points (PORTING.md §4). The case that drops "a lone high surrogate" of a preview has its own
 numbers (see the `PARITY` note there).
 
-The six cases of group "part B: read_result" are in `test_read_result_unit.py`.
-
-Not yet ported (the cases that need a whole agent, `setup()` of `test/helpers.ts`):
-- group "in a session": "sends a long read cut, keeps the transcript whole, and tells the app", "builds a request the model
-  refuses as too long again at 75%, once", "ends the turn on a second refusal, as before", "retries the gateway's refusal inside
-  a stream the same way", "retries without a window too: the retry keys on the code alone" (they need the agent, its gateway
-  fake and `FadenstackApiError` retries).
-- group "part B: in a session" (all seven cases: they need the agent, the fake gateway, `read_result` as a tool and the stages).
+The six cases of group "part B: read_result" are in `test_read_result_unit.py`. The groups "in a session" and "part B: in a
+session" (twelve cases, through the whole agent) are at the end of this file.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import inspect
 import itertools
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
 import pytest
 
+from fadenstack.agents.builder import AgentBuilder
 from fadenstack.agents.context_builder import (
     NOTE_BREAK,
     ContextBudget,
@@ -39,8 +37,27 @@ from fadenstack.agents.context_builder import (
     tokens,
     without_read_back,
 )
+from fadenstack.agents.events import AgentEvent, ContextTrimmed, TurnCompleted
+from fadenstack.agents.session import ChatSession
+from fadenstack.agents.stages import StageOrder
+from fadenstack.agents.tools import ToolCallContext, define_tool
 from fadenstack.agents.transcript import EntryTypes, TranscriptEntry, TurnStatus
-from fadenstack.client.chat.types import ChatMessage, ImageUrl, ImageUrlPart, TextPart, ToolMessage, UserMessage
+from fadenstack.client import FadenstackApiError, JsonSchema, ToolClass
+from fadenstack.client.chat.types import (
+    ChatMessage,
+    ChatOptions,
+    ChatStreamer,
+    ChatUpdate,
+    ImageUrl,
+    ImageUrlPart,
+    TextPart,
+    ToolMessage,
+    UserMessage,
+)
+from fadenstack.testing import FakeAgent, FakeModel, FakeModelRequest, FakeReply, last_tool_results
+
+from .helpers import collect, setup
+from .loop_support import script
 
 _counter = itertools.count(1)
 
@@ -363,3 +380,348 @@ def test_the_note_without_read_back_is_part_as_and_unchanged_messages_stay_the_s
     same = without_read_back(plain)
     assert same.messages is plain
     assert same.changed is False
+
+
+# ---- in a session (the whole agent) ------------------------------------------------------------------------------------------
+
+READ: Any = {"name": "nc_read_file", "risk": "read"}
+
+
+def _read_file_run(_args: dict[str, object], _context: ToolCallContext) -> str:
+    return pdf(50_000)
+
+
+read_file = define_tool(
+    name="nc_read_file",
+    tool_class=ToolClass.READ,
+    description="Reads a file.",
+    parameters=JsonSchema(type="object", properties={"path": JsonSchema(type="string")}, required=["path"]),
+    run=_read_file_run,
+)
+
+OVERFLOW = FakeReply(
+    text="", bad_request={"code": "context_length_exceeded", "message": "This model's maximum context length is 32768 tokens."}
+)
+
+
+def docs_agent(context_length: int | None = None, **more: Any) -> list[FakeAgent]:
+    return [FakeAgent(slug="docs", contract=[READ], context_length=context_length, **more)]
+
+
+def trimmed(events: Sequence[AgentEvent]) -> list[ContextTrimmed]:
+    return [e for e in events if isinstance(e, ContextTrimmed)]
+
+
+def scripted(*replies: FakeReply) -> FakeModel:
+    """The model answers the n-th request with `replies[n]`, then with "Fine."."""
+    return script(*replies, then=FakeReply(text="Fine."))
+
+
+def call(call_id: str, name: str, args: dict[str, Any]) -> FakeReply:
+    return FakeReply(text="", tool_calls=[{"id": call_id, "name": name, "arguments": args}])
+
+
+async def test_sends_a_long_read_cut_keeps_the_transcript_whole_and_tells_the_app() -> None:
+    def model(request: FakeModelRequest) -> FakeReply:
+        if last_tool_results(request):
+            return FakeReply(text="Page 1 shows the wiring.")
+        return call("call-1", "nc_read_file", {"path": "plan.pdf"})
+
+    s = await setup({"agents": docs_agent(32_768), "model": model}, configure=lambda b: b.add_tools(read_file))
+    session = await s.agent.start_session()
+    events = await collect(session.stream("Read the plan."))
+    assert s.agent.profile.context_length == 32_768
+    sent = next(iter(last_tool_results(s.gateway.model_calls[1]).values()))
+    assert len(sent) < 30_000
+    # Part B: the window is known, so read_result is offered, and the turn's first request carried it past the stages.
+    assert 'To read on, call read_result with id "call-1" and offset' in sent
+    shown = trimmed(events)
+    assert len(shown) == 1
+    assert isinstance(shown[0].turn_id, str)
+    assert (shown[0].turns_dropped, shown[0].results_cut, shown[0].results_stubbed, shown[0].retried) == (0, 1, 0, False)
+    kept = next(e for e in session.transcript if e.type == EntryTypes.TOOL_COMPLETE)
+    assert len(str(kept.data["result"])) == 50_000
+
+
+async def test_builds_a_request_the_model_refuses_as_too_long_again_at_75_percent_once() -> None:
+    s = await setup({"agents": docs_agent(32_768), "model": scripted(OVERFLOW, FakeReply(text="Fine."))})
+    session = await s.agent.start_session()
+    events = await collect(session.stream("Hello."))
+    assert len(s.gateway.model_calls) == 2
+    assert any(isinstance(e, TurnCompleted) for e in events)
+    assert [e.retried for e in trimmed(events)] == [True]
+
+
+async def test_ends_the_turn_on_a_second_refusal_as_before() -> None:
+    s = await setup({"agents": docs_agent(32_768), "model": scripted(OVERFLOW, OVERFLOW)})
+    session = await s.agent.start_session()
+    with pytest.raises(FadenstackApiError):
+        await session.send("Hello.")
+    assert len(s.gateway.model_calls) == 2
+
+
+async def test_retries_the_gateways_refusal_inside_a_stream_the_same_way() -> None:
+    # core 0.7.2 rc2's shape
+    in_stream = FakeReply(
+        text="",
+        stream_error={
+            "code": "context_length_exceeded",
+            "message": "The conversation is longer than the model's context window. "
+            "Try again with less of it, or start a new chat.",
+        },
+    )
+    s = await setup({"agents": docs_agent(32_768), "model": scripted(in_stream, FakeReply(text="Fine."))})
+    session = await s.agent.start_session()
+    result = await session.send("Hello.")
+    assert result.text == "Fine."
+    assert len(s.gateway.model_calls) == 2
+
+
+async def test_retries_without_a_window_too_the_retry_keys_on_the_code_alone() -> None:
+    s = await setup({"agents": docs_agent(), "model": scripted(OVERFLOW, FakeReply(text="Fine."))})
+    session = await s.agent.start_session()
+    result = await session.send("Hello.")
+    assert result.text == "Fine."
+    assert len(s.gateway.model_calls) == 2
+
+
+# ---- part B: in a session ----------------------------------------------------------------------------------------------------
+
+
+def sent_result(messages: Sequence[dict[str, Any]], call_id: str) -> str:
+    return next(m["content"] for m in messages if m["role"] == "tool" and m.get("tool_call_id") == call_id)
+
+
+def sent_texts(messages: Sequence[dict[str, Any]]) -> list[str]:
+    return [
+        f"{m['role']}:"
+        f"{m['content'] if isinstance(m.get('content'), str) else json.dumps(m.get('content'), separators=(',', ':'))}"
+        for m in messages
+    ]
+
+
+class Narrowing:
+    """An app's stage that keeps only its own tools (the Nextcloud app's scope policy did this): read_result goes while `on`."""
+
+    def __init__(self) -> None:
+        self.on = True
+
+
+class _OnlyAppTools:
+    def __init__(self, inner: ChatStreamer, narrowing: Narrowing) -> None:
+        self.inner = inner
+        self.narrowing = narrowing
+
+    async def stream(self, messages: Sequence[ChatMessage], options: ChatOptions | None = None) -> AsyncIterator[ChatUpdate]:
+        if self.narrowing.on and options is not None and options.tools is not None:
+            options = dataclasses.replace(options, tools=[t for t in options.tools if t.name != "read_result"])
+        async for update in self.inner.stream(messages, options):
+            yield update
+
+
+def only_app_tools(narrowing: Narrowing) -> Callable[[AgentBuilder], AgentBuilder]:
+    def configure(b: AgentBuilder) -> AgentBuilder:
+        return b.add_tools(read_file).add_chat_stage(StageOrder.CUSTOM, lambda inner: _OnlyAppTools(inner, narrowing))
+
+    return configure
+
+
+def four_reads(final: FakeReply, *more: FakeReply, ids: tuple[str, str, str, str] = ("c-a", "c-b", "c-c", "c-d")) -> FakeModel:
+    reads: list[FakeReply] = []
+    for call_id, file in zip(ids, "abcd", strict=True):
+        reads += [call(call_id, "nc_read_file", {"path": f"{file}.pdf"}), FakeReply(text=f"Read {file}.")]
+    return scripted(*reads, final, *more)
+
+
+async def test_the_owners_case_four_long_reads_then_a_question_about_the_first_finds_the_page_again() -> None:
+    model = scripted(
+        call("c1", "nc_read_file", {"path": "a.pdf"}),
+        FakeReply(text="Read a."),
+        call("c2", "nc_read_file", {"path": "b.pdf"}),
+        FakeReply(text="Read b."),
+        call("c3", "nc_read_file", {"path": "c.pdf"}),
+        FakeReply(text="Read c."),
+        call("c4", "nc_read_file", {"path": "d.pdf"}),
+        FakeReply(text="Read d."),
+        call("r1", "read_result", {"id": "c1", "find": "[Page 1]"}),
+        FakeReply(text="Page 1 shows the wiring of X1."),
+    )
+    s = await setup({"agents": docs_agent(32_768), "model": model}, configure=lambda b: b.add_tools(read_file))
+    session = await s.agent.start_session()
+    for file in ["a", "b", "c", "d"]:
+        await session.send(f"Read {file}.pdf.")
+    events = await collect(session.stream("What did page 1 of the first say?"))
+    assert any(isinstance(e, TurnCompleted) for e in events)
+    assert len(s.gateway.model_calls) == 10
+    asked = s.gateway.model_calls[8]
+    assert "read_result" in [t.name for t in asked.tools]
+    assert sent_result(asked.messages, "c1").startswith("[Earlier result, not repeated here: nc_read_file, 50,000 characters.")
+    read_back = next(m for m in reversed(s.gateway.model_calls[9].messages) if m["role"] == "tool")["content"]
+    assert 'passage(s) for "[Page 1]"' in read_back
+    tool = next(t for t in s.agent.tools if t.name == "read_result")
+    assert (tool.tool_class, tool.open_world) == ("read", False)
+    assert len(trimmed(events)) == 1
+    assert isinstance(trimmed(events)[0].results_stubbed, int)
+
+
+async def test_when_an_apps_stage_drops_read_result_the_results_stay_whole_or_cut_and_never_become_previews() -> None:
+    # The Nextcloud kit, 21 Nov: the app's own stage narrowed the tools, the older reads became previews the model could not
+    # open, and a 14B model answered one file's question from another's. Without read_result at the transport, part A only, as
+    # rc.1 and A did.
+    narrowing = Narrowing()
+    model = four_reads(FakeReply(text="I can read the first file again for that page."))
+    s = await setup({"agents": docs_agent(32_768), "model": model}, configure=only_app_tools(narrowing))
+    session = await s.agent.start_session()
+    for file in ["a", "b", "c", "d"]:
+        await session.send(f"Read {file}.pdf.")
+    await session.send("What did page 1 of the first say?")
+
+    for request in s.gateway.model_calls:
+        assert "read_result" not in json.dumps({"messages": request.messages, "tools": [t.name for t in request.tools]})
+    last = s.gateway.model_calls[-1]
+    results = [m["content"] for m in last.messages if m["role"] == "tool"]
+    assert not any(r.startswith("[Earlier result") for r in results)
+    for r in results:
+        assert "call nc_read_file again with a narrower range" in r
+
+
+async def test_when_a_stage_takes_read_result_out_later_the_guard_turns_the_read_back_texts() -> None:
+    # The session saw read_result reach the transport, so the history has previews; then a stage takes it out: the guard rewords
+    # the
+    # texts of that request, and the session builds the next one without them.
+    narrowing = Narrowing()
+    narrowing.on = False
+    model = four_reads(FakeReply(text="I can read the first file again for that page."), FakeReply(text="Fine."))
+    s = await setup({"agents": docs_agent(32_768), "model": model}, configure=only_app_tools(narrowing))
+    session = await s.agent.start_session()
+    for file in ["a", "b", "c", "d"]:
+        await session.send(f"Read {file}.pdf.")
+    narrowing.on = True
+
+    await session.send("What did page 1 of the first say?")
+
+    asked = s.gateway.model_calls[-1]
+    assert "read_result" not in json.dumps({"messages": asked.messages, "tools": [t.name for t in asked.tools]})
+    first = sent_result(asked.messages, "c-a")
+    assert first.startswith("[Earlier result, not repeated here: nc_read_file, 50,000 characters.")
+    assert first.endswith(
+        "To quote or check anything in it, call nc_read_file again and read only the part you need. "
+        "Do not answer details of it from memory.]"
+    )
+
+    await session.send("And page 2?")
+    following = s.gateway.model_calls[-1]
+    # part A from then on
+    assert not any(m["role"] == "tool" and m["content"].startswith("[Earlier result") for m in following.messages)
+
+
+async def test_when_the_servers_governance_takes_read_result_out_the_session_stops_pointing_to_it() -> None:
+    # Core 0.7.2 rc2: an admin's rule can take read_result out of the request, and the gateway says so (faden.tool_denied).
+    denied = {
+        "type": "CUSTOM",
+        "name": "faden.tool_denied",
+        "value": {"toolCallName": "read_result", "message": "read_result is not allowed here."},
+    }
+    model = scripted(
+        call("c-a", "nc_read_file", {"path": "a.pdf"}),
+        FakeReply(text="Read a."),
+        FakeReply(text="Noted.", events=[denied]),  # the turn the server took it out in
+        call("c-b", "nc_read_file", {"path": "b.pdf"}),
+        FakeReply(text="Read b."),
+        call("c-c", "nc_read_file", {"path": "c.pdf"}),
+        FakeReply(text="Read c."),
+        call("c-d", "nc_read_file", {"path": "d.pdf"}),
+        FakeReply(text="Read d."),
+        FakeReply(text="Fine."),
+    )
+    s = await setup({"agents": docs_agent(32_768), "model": model}, configure=lambda b: b.add_tools(read_file))
+    session = await s.agent.start_session()
+    await session.send("Read a.pdf.")
+    await session.send("Anything else?")
+    for file in ["b", "c", "d"]:
+        await session.send(f"Read {file}.pdf.")
+
+    await session.send("What did page 1 of the first say?")
+
+    assert "read_result" in [t.name for t in s.gateway.model_calls[0].tools]  # offered at first
+    last = s.gateway.model_calls[-1]
+    # neither offered nor named once the server took it out
+    assert "read_result" not in json.dumps({"messages": last.messages, "tools": [t.name for t in last.tools]})
+    sent = sent_texts(last.messages)
+    assert any(m.startswith("tool:") and "call nc_read_file again with a narrower range" in m for m in sent)
+    # Without previews the reads pass the budget, so the oldest turns go, and part A's note says so at the end of the question.
+    users = [m for m in last.messages if m["role"] == "user"]
+    question = users[-1]["content"]
+    assert question.startswith("What did page 1 of the first say?\n\n[Note from the app")
+    assert "read the source again or tell the person" in question
+
+
+async def test_gives_a_model_that_reasons_anyway_the_reasoning_reserve() -> None:
+    # Planning, 21 Nov: gpt-oss reasons whatever the effort; the endpoint check knows it (thinks_when_off), so R is 8,192, not
+    # 4,096.
+    async def sent_length(thinks_when_off: bool | None) -> int:
+        s = await setup(
+            {
+                "agents": [FakeAgent(slug="docs", contract=[READ], context_length=16_384, thinks_when_off=thinks_when_off)],
+                "model": scripted(call("c1", "nc_read_file", {"path": "a.pdf"}), FakeReply(text="Read.")),
+            },
+            configure=lambda b: b.add_tools(read_file),
+        )
+        await (await s.agent.start_session()).send("Read a.pdf.")
+        return len(sent_result(s.gateway.model_calls[1].messages, "c1"))
+
+    reasons = await sent_length(True)
+    plain = await sent_length(None)
+    assert reasons < plain
+    assert await sent_length(False) == plain
+
+
+async def test_offers_read_result_only_when_the_models_window_is_known() -> None:
+    s = await setup(
+        {"agents": docs_agent(), "model": scripted(FakeReply(text="Fine."))}, configure=lambda b: b.add_tools(read_file)
+    )
+    session = await s.agent.start_session()
+    await session.send("Hello.")
+    assert s.agent.reads_back is False
+    assert "read_result" not in [t.name for t in s.gateway.model_calls[0].tools]
+    known = await setup({"agents": docs_agent(32_768), "model": scripted(FakeReply(text="Fine."))})
+    await (await known.agent.start_session()).send("Hello.")
+    assert known.agent.reads_back is True
+    assert "read_result" in [t.name for t in known.gateway.model_calls[0].tools]
+
+
+class _NoServices:
+    def get(self, key: object) -> None:
+        return None
+
+
+async def test_reads_only_the_session_the_call_belongs_to() -> None:
+    model = scripted(call("a1", "nc_read_file", {"path": "a.pdf"}), FakeReply(text="Read."))
+    s = await setup({"agents": docs_agent(32_768), "model": model}, configure=lambda b: b.add_tools(read_file))
+    first = await s.agent.start_session()
+    await first.send("Read a.pdf.")
+    second = await s.agent.start_session()
+    await second.send("Hello.")
+    tool = next(t for t in s.agent.tools if t.name == "read_result")
+
+    def context(owner: ChatSession, **more: Any) -> ToolCallContext:
+        fields: dict[str, Any] = {
+            "call_id": "x",
+            "session_id": owner.id,
+            "turn_id": "t",
+            "services": _NoServices(),
+            "session": owner,
+            **more,
+        }
+        return ToolCallContext(**fields)
+
+    async def invoke(args: dict[str, object], given: ToolCallContext) -> str:
+        result = tool.invoke(args, given)
+        return str(await result if inspect.isawaitable(result) else result)
+
+    assert "[read_result a1: characters 0 to 6,000 of 50,000]" in await invoke({"id": "a1"}, context(first))
+    assert await invoke({"id": "a1"}, context(second)) == 'No earlier result of this conversation has the id "a1".'
+    crossed = await invoke({"id": "a1"}, context(second, session=first, session_id=second.id))
+    assert re.match(r"read_result reads only a conversation's own results", crossed)
+    none = await invoke({"id": "a1"}, context(first, session=None))
+    assert re.match(r"read_result reads only a conversation's own results", none)

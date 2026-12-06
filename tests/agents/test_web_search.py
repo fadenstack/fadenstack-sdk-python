@@ -5,10 +5,10 @@ folder, the key protected by the SDK's secret protector), so the store cases are
 they are the .NET `WebSearchStore`'s (the file's format, a key that is never written in the clear) with TypeScript's checks of
 the address (`isAllowedSearxngUrl`).
 
-Not yet ported (they need `setup()`, a whole agent, or the fake gateway): that a search below Auto asks the person once and
-cannot be allowed always (`openWorld`, `canAllowAlways`, `grantDurations`), that a governed agent's gateway marks the call open
-world and the person is asked, the model's request carrying the tool's result (`lastToolResult` of each case below is read from
-the tool's own return value here), and `web_search` absent from `agent.tools` for an agent started with a policy that forbids it.
+The cases that go through a whole agent (a search below Auto asks once and cannot be allowed always, a governed agent's gateway
+marks the call open world, the model's request carrying the tool's result, `web_search` absent from `agent.tools` under a
+policy) are at the end, under "through a whole agent": the agent is on the person's own endpoint (`OpenAiFake`) or on the
+fake gateway.
 """
 
 from __future__ import annotations
@@ -25,8 +25,13 @@ from typing import cast
 import httpx2
 import pytest
 
+from fadenstack.agents.agent import FadenstackAgent
+from fadenstack.agents.approval_store import MemoryApprovalStore
+from fadenstack.agents.approvals import ApprovalDecision, ApprovalRequest
 from fadenstack.agents.backend import AgentConnection
+from fadenstack.agents.definition import AgentDefinition
 from fadenstack.agents.machine_policy import MachinePolicy
+from fadenstack.agents.session_store import MemorySessionStore
 from fadenstack.agents.stages import AgentContext, is_changing_tool_source
 from fadenstack.agents.tools import NO_TOOL_SERVICES, AgentTool, ToolCallContext, is_core_tool_source
 from fadenstack.agents.user_data import PrincipalIds, StorePrincipal
@@ -44,9 +49,14 @@ from fadenstack.agents.web_search import (
     is_allowed_searxng_url,
     web_search_module,
 )
-from fadenstack.client import LogEvent, ToolClass
+from fadenstack.client import EndpointDialect, LogEvent, ModelEndpoint, ToolClass, ToolMode
 from fadenstack.client.storage import paths
 from fadenstack.secrets import OwnerOnlyFileProtector
+from fadenstack.testing import FakeAgent, FakeGateway
+from fadenstack.testing.fake_gateway import FakeModelRequest, FakeReply
+from fadenstack.testing.open_ai_fake import OpenAiFake
+
+from ..client.signed_in import signed_in
 
 RLO = chr(0x202E)  # right-to-left override
 ZWSP = chr(0x200B)
@@ -725,3 +735,222 @@ def test_settings_are_immutable_and_provider_values_are_those_of_typescript() ->
     settings = WebSearchSettings(provider=WebSearchProvider.BRAVE)
     with pytest.raises(AttributeError):
         settings.provider = WebSearchProvider.NONE  # type: ignore[misc]
+
+
+# ---- through a whole agent (TypeScript: "web_search") ----
+
+
+@pytest.fixture(autouse=True)
+def _root(tmp_path: Path) -> Iterator[None]:
+    with paths.use_root_for_tests(tmp_path / "agent-root"):
+        yield
+
+
+DEFINITION = {"slug": "docs-assistant", "name": "Docs assistant", "version": {"instructions": "You are the docs assistant."}}
+
+
+class Standalone:
+    """An agent on the person's own endpoint with the search module: the model's fake, what it was asked, the approvals."""
+
+    def __init__(
+        self,
+        store: WebSearchStore,
+        transport: httpx2.AsyncBaseTransport,
+        policy: MachinePolicy | None = None,
+        logger: Entries | None = None,
+        timeout: timedelta | None = None,
+    ) -> None:
+        self.model = OpenAiFake()
+        self.asked: list[ApprovalRequest] = []
+
+        async def approve(request: ApprovalRequest) -> ApprovalDecision:
+            self.asked.append(request)
+            return ApprovalDecision(approved=True)
+
+        options = WebSearchOptions(store=store, transport=transport, timeout=timeout or timedelta(seconds=10), logger=logger)
+        builder = (
+            FadenstackAgent.create_builder()
+            .use_endpoint(
+                ModelEndpoint(
+                    base_url="http://localhost:11434/v1",
+                    model="qwen3:14b",
+                    dialect=EndpointDialect.OLLAMA,
+                    transport=self.model.transport,
+                )
+            )
+            .use_local_profile(AgentDefinition.from_json(DEFINITION))
+            .use_session_store(MemorySessionStore())
+            .use_approval_store(MemoryApprovalStore())
+            .use_approvals(approve)
+            .use(web_search_module(options))
+        )
+        if policy is not None:
+            builder.use_machine_policy(policy)
+        self.agent = builder.build()
+
+    def last_tool_result(self) -> str:
+        last = [r for r in self.model.requests if r.url.path.endswith("/chat/completions")][-1]
+        messages = last.json()["messages"]
+        return str([m for m in messages if m["role"] == "tool"][-1]["content"])
+
+    async def send(self, mode: ToolMode, text: str) -> None:
+        await (await self.agent.start_session(mode)).send(text)
+
+
+def web_call(query: str, call_id: str = "call-1") -> object:
+    return OpenAiFake.calls((call_id, "web_search", json.dumps({"query": query})))
+
+
+async def test_the_agent_offers_it_only_when_the_person_picked_a_provider_with_what_it_needs() -> None:
+    store = MemoryWebSearchStore()
+    transport = Providers().transport
+    none = Standalone(store, transport).agent
+    await none.start()
+    assert "web_search" not in [t.name for t in none.tools]
+
+    await store.save(WebSearchSettings(provider=WebSearchProvider.BRAVE))
+    no_key = Standalone(store, transport).agent
+    await no_key.start()
+    assert "web_search" not in [t.name for t in no_key.tools]
+
+    await store.set_brave_key(BRAVE_KEY)
+    ready = Standalone(store, transport).agent
+    await ready.start()
+    found = next(t for t in ready.tools if t.name == "web_search")
+    assert (found.tool_class, found.source, found.open_world) == (ToolClass.READ, "web", True)
+
+
+async def test_the_agent_asks_brave_with_the_persons_key_and_the_model_gets_it_fenced_and_cleaned() -> None:
+    search = Providers()
+    s = Standalone(await brave_store(), search.transport)
+    s.model.answers.extend([web_call("fadenstack docs"), OpenAiFake.text("Found it.")])  # type: ignore[arg-type]
+
+    await s.send(ToolMode.AUTO, "Search the docs.")
+
+    assert len(search.asked) == 1
+    assert search.asked[0].url.host == "api.search.brave.com"
+    assert "q=fadenstack%20docs" in str(search.asked[0].url)
+    assert search.asked[0].headers["X-Subscription-Token"] == BRAVE_KEY
+    text = s.last_tool_result()
+    assert text.startswith("<<web-results ")
+    assert "Fadenstack docs" in text
+    assert "https://docs.example.com/start" in text
+    assert RLO not in text
+    assert "javascript:" not in text
+    tag = text[len("<<web-results ") : len("<<web-results ") + 16]
+    assert text.endswith(f"<<end web-results {tag}>>")
+    assert len(text.split(f"<<end web-results {tag}>>")) == 2  # the page's own "end" cannot close the fence
+    assert BRAVE_KEY not in text
+
+
+async def test_the_agent_asks_a_searxng_instance_for_json() -> None:
+    search = Providers(lambda _r: httpx2.Response(200, json=SEARXNG_ANSWER))
+    s = Standalone(await searx_store(), search.transport)
+    s.model.answers.extend([web_call("local ai"), OpenAiFake.text("Done.")])  # type: ignore[arg-type]
+
+    await s.send(ToolMode.AUTO, "Search.")
+
+    assert str(search.asked[0].url) == "https://searx.example.org/search?q=local%20ai&format=json"
+    assert "From SearXNG" in s.last_tool_result()
+
+
+async def test_asks_below_auto_and_cannot_be_allowed_always() -> None:
+    s = Standalone(await searx_store(), Providers(lambda _r: httpx2.Response(200, json=SEARXNG_ANSWER)).transport)
+    s.model.answers.extend([web_call("x"), OpenAiFake.text("Done.")])  # type: ignore[arg-type]
+
+    await s.send(ToolMode.ASK, "Search.")
+
+    assert len(s.asked) == 1
+    assert (s.asked[0].tool_name, s.asked[0].open_world) == ("web_search", True)
+    assert (s.asked[0].can_allow_always or False) is False
+    assert (s.asked[0].grant_durations or ()) == ()
+
+
+async def test_the_agent_is_without_it_under_this_computers_policy() -> None:
+    policy = MachinePolicy.from_json('{"webSearch":"forbidden"}')
+    s = Standalone(await searx_store(), Providers().transport, policy=policy)
+    await s.agent.start()
+    assert "web_search" not in [t.name for t in s.agent.tools]
+
+
+@pytest.mark.parametrize(("mode", "offered"), [("disable", False), ("allow", True)])
+async def test_governed_with_local_mcp_is_offered_only_where_it_is_allowed(mode: str, offered: bool) -> None:
+    gateway = FakeGateway(
+        agents=[FakeAgent(slug="docs", local_mcp_mode=mode)],  # type: ignore[arg-type]
+        principal=True,
+        model=lambda _r: FakeReply(text="Hello."),
+    )
+    client = await signed_in(gateway, "docs")
+    target = (
+        FadenstackAgent.create_builder()
+        .use_client(client)
+        .use_session_store(MemorySessionStore())
+        .use_approval_store(MemoryApprovalStore())
+        .use(web_search_module(WebSearchOptions(store=await searx_store(), transport=Providers().transport)))
+        .build()
+    )
+    await target.start()
+    assert any(t.name == "web_search" for t in target.tools) is offered
+
+
+async def test_governed_in_ask_the_gateway_marks_the_call_open_world_and_the_person_is_asked_once() -> None:
+    rounds: list[int] = []
+
+    def model(_request: FakeModelRequest) -> FakeReply:
+        rounds.append(1)
+        if len(rounds) == 1:
+            return FakeReply(tool_calls=[{"id": "call-1", "name": "web_search", "arguments": json.dumps({"query": "x"})}])
+        return FakeReply(text="Done.")
+
+    gateway = FakeGateway(agents=[FakeAgent(slug="docs", local_mcp_mode="allow")], principal=True, model=model)
+    client = await signed_in(gateway, "docs")
+    asked: list[ApprovalRequest] = []
+
+    async def approve(request: ApprovalRequest) -> ApprovalDecision:
+        asked.append(request)
+        return ApprovalDecision(approved=True)
+
+    transport = Providers(lambda _r: httpx2.Response(200, json=SEARXNG_ANSWER)).transport
+    target = (
+        FadenstackAgent.create_builder()
+        .use_client(client)
+        .use_session_store(MemorySessionStore())
+        .use_approval_store(MemoryApprovalStore())
+        .use_approvals(approve)
+        .use(web_search_module(WebSearchOptions(store=await searx_store(), transport=transport)))
+        .build()
+    )
+
+    await (await target.start_session(ToolMode.ASK)).send("Search.")
+
+    assert [(r.tool_name, r.open_world) for r in asked] == [("web_search", True)]
+
+
+async def test_the_agent_logs_neither_the_key_nor_the_query_nor_a_result_and_the_model_hears_a_failure_plainly() -> None:
+    logs = Entries()
+    answers = [httpx2.Response(200, json=BRAVE_ANSWER), httpx2.Response(401, json={"error": "bad key"})]
+    s = Standalone(await brave_store(), Providers(lambda _r: answers.pop(0)).transport, logger=logs)
+    s.model.answers.extend([web_call("private matter"), web_call("second try", "call-2"), OpenAiFake.text("Done.")])  # type: ignore[arg-type]
+
+    await s.send(ToolMode.AUTO, "Search twice.")
+
+    shown = json.dumps([{"message": line.message, "fields": dict(line.fields)} for line in logs.lines])
+    assert 2080 in logs.ids()
+    assert 2081 in logs.ids()
+    assert BRAVE_KEY not in shown
+    assert "private matter" not in shown
+    assert "docs.example.com" not in shown
+    assert s.last_tool_result() == "The search provider answered 401; no results."
+
+
+async def test_the_agent_ends_a_search_the_provider_does_not_answer_in_time() -> None:
+    async def slow(_request: httpx2.Request) -> httpx2.Response:
+        await asyncio.sleep(30)
+        return httpx2.Response(200, json=SEARXNG_ANSWER)
+
+    s = Standalone(await searx_store(), httpx2.MockTransport(slow), timeout=timedelta(milliseconds=200))
+    s.model.answers.extend([web_call("x"), OpenAiFake.text("Done.")])  # type: ignore[arg-type]
+
+    await s.send(ToolMode.AUTO, "Search.")
+
+    assert s.last_tool_result() == "The search provider did not answer in time (1 s); no results."

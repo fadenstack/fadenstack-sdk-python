@@ -6,11 +6,9 @@ do. Where the .NET and TypeScript cases go through a whole agent (`DeleteMyDataA
 these call what the agent calls: `delete_sdk_data`, `write_export`, `build_export`, `list_apps`, `plan_removal`. App A is "Word
 add-in" with the agent `docs-assistant`; app B is "Desktop agent" with `desktop-assistant`; the person is `u-1`.
 
-Not yet ported: everything that needs the agent itself (`FadenstackAgent`, `FakeGateway`): the default scope of `deleteMyData`
-with an `AbortSignal`, the browser log case (the log is tested in `test_file_log.py`), the record an agent start writes (its
-members and the app named by the agent when it is not described: only `try_record` is tested here), the agent's own reasoning and
-retention picks (`delete_sdk_data` returns the plan for them), and the "governed person and the standalone principal" case of
-`userStoreName` (the device keeps them in two folders: tested below on the folders).
+The cases that run a whole agent (the default scope, the record an agent start writes, an app named by its agent, the app
+lists through `my_data_apps`) are in `test_my_data_scope_agent.py`. Not portable: the TypeScript case with `userStoreName` for
+a governed person and the standalone principal (the device keeps them in two folders: tested below on the folders).
 """
 
 from __future__ import annotations

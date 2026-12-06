@@ -6,23 +6,21 @@ Adaptations: the operating system comes from an `OsSource` of the `platform` and
 `navigator.platform`, the user agent) have no Python counterpart, and the case of an empty source says `unknown` (the
 `# PARITY:` note in `describe_device_os`). Node's `getBuiltinModule` that throws is an `os_info` that raises.
 
-Not yet ported (these need a whole agent, `setup()` of `test/helpers.ts`, which is not ported yet):
-- "sends the block with the manifest at start: os, the app's version, the declared plugins and no MCP program"
-- "never puts a path, a user name or an environment value into it"
-- "leaves a plugin that does not fit out, logs the kind and the reason only, and the manifest still goes through"
-- "sends no block when event reporting is off, as it sends no manifest"
-- "checks the block as core 0.7.1 does: a block that does not fit is a 400 invalid_manifest, and a good one is kept as sent"
-  (the fake gateway of the tests)
-- "leaves a manifest without a block alone, as an older SDK sends it" (the fake gateway of the tests)
-
 Added for the port (at the end): `default_os_source`, `DeviceDropReason`, and the branches of `plugin_problem`,
 `mcp_program_problem` and `build_device` the TypeScript cases do not reach.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 
+from fadenstack.agents.builder import AppDescription
 from fadenstack.agents.device import (
     DeviceDropReason,
     DeviceInput,
@@ -41,7 +39,14 @@ from fadenstack.client import (
     ManifestPlugin,
     to_wire_manifest,
 )
+from fadenstack.client.errors import FadenstackApiError
 from fadenstack.client.manifest import ManifestApp
+from fadenstack.client.storage import paths
+from fadenstack.testing.fake_gateway import FakeReply
+
+from .agent_level_support import approve
+from .helpers import setup, until
+from .my_data_support import ListLogger
 
 SHA = "a" * 64
 NBSP = chr(0xA0)
@@ -299,3 +304,131 @@ class TestBuildDevice:
     def test_only_these_four_things_are_in_the_block(self) -> None:
         device = build_device(DeviceInput(os="x", app_version="1", plugins=[]))
         assert device == ManifestDevice(os="x", app_version="1", plugins=[], mcp_programs=[])
+
+
+# ---- what the agent reports about the device, and the fake gateway's device block (through a whole agent) ----
+
+
+@pytest.fixture(autouse=True)
+def _root(tmp_path: Path) -> Iterator[None]:
+    with paths.use_root_for_tests(tmp_path / "root"):
+        yield
+
+
+def ok(_request: object) -> FakeReply:
+    return FakeReply(text="ok")
+
+
+class TestWhatTheAgentReportsAboutTheDevice:
+    async def test_sends_the_block_with_the_manifest_at_start_os_the_apps_version_the_declared_plugins_and_no_mcp_program(
+        self,
+    ) -> None:
+        s = await setup(
+            {"model": ok},
+            approve,
+            lambda b: b.describe_app(AppDescription(name="Viewer add-in", version="2.1.0")).describe_plugins(
+                [ManifestPlugin(name="contoso-crm", version="1.0.0", sha256=SHA)]
+            ),
+        )
+        await s.agent.start()
+        await until(lambda: len(s.gateway.manifests) > 0)
+        device = s.gateway.device_of("docs")
+        assert device is not None
+        assert device["app_version"] == "2.1.0"
+        assert isinstance(device["os"], str)
+        assert len(device["os"]) > 0
+        assert device["plugins"] == [{"name": "contoso-crm", "version": "1.0.0", "sha256": SHA}]
+        assert device["mcp_programs"] == []
+
+    async def test_never_puts_a_path_a_user_name_or_an_environment_value_into_it(self) -> None:
+        s = await setup(
+            {"model": ok},
+            approve,
+            lambda b: b.describe_app(AppDescription(name="Viewer add-in", version="2.1.0")),
+        )
+        await s.agent.start()
+        await until(lambda: len(s.gateway.manifests) > 0)
+        device = s.gateway.device_of("docs")
+        assert device is not None
+        text = json.dumps(device)
+        for secret in [os.environ.get("USERNAME"), os.environ.get("USER"), os.environ.get("HOME"), os.getcwd()]:
+            if secret and len(secret) > 3:
+                assert secret not in text
+        assert sorted(device) == ["app_version", "mcp_programs", "os", "plugins"]
+
+    async def test_leaves_a_plugin_that_does_not_fit_out_logs_the_kind_and_the_reason_only_and_the_manifest_still_goes_through(
+        self,
+    ) -> None:
+        logger = ListLogger()
+        s = await setup(
+            {"model": ok},
+            approve,
+            lambda b: b.use_logging(logger).describe_plugins(
+                [
+                    ManifestPlugin(name="secret-plugin-name", version="1", sha256="not-a-hash"),
+                    ManifestPlugin(name="good", version="1", sha256=SHA),
+                ]
+            ),
+        )
+        await s.agent.start()
+        await until(lambda: len(s.gateway.manifests) > 0)
+        device = s.gateway.device_of("docs")
+        assert device is not None
+        assert [p["name"] for p in device["plugins"]] == ["good"]
+        dropped = logger.of(2018)
+        assert [dict(e.fields) for e in dropped] == [{"Kind": "plugin", "Reason": "sha256_invalid"}]
+        assert "secret-plugin-name" not in json.dumps([{"m": e.message, "f": dict(e.fields)} for e in logger.events])
+
+    async def test_sends_no_block_when_event_reporting_is_off_as_it_sends_no_manifest(self) -> None:
+        s = await setup(
+            {"model": ok},
+            approve,
+            lambda b: b.use_event_reporting(False).describe_plugins([ManifestPlugin(name="p", version="1", sha256=SHA)]),
+        )
+        await s.agent.start()
+        await asyncio.sleep(0.02)
+        assert s.gateway.device_of("docs") is None
+
+
+class TestTheFakeGatewaysDeviceBlock:
+    async def test_checks_the_block_as_core_071_does_a_bad_block_is_a_400_and_a_good_one_is_kept_as_sent(
+        self,
+    ) -> None:
+        s = await setup({"model": ok})
+        resource = s.client.agent
+        assert resource is not None
+        plugin = ManifestPlugin(name="p", version="1", sha256=SHA)
+
+        def manifest(device: ManifestDevice) -> AppManifest:
+            return AppManifest(app=ManifestApp(name="A", version="1"), tools=[], device=device)
+
+        await resource.report_manifest(
+            manifest(ManifestDevice(os="Windows 11", app_version="1", plugins=[plugin], mcp_programs=[]))
+        )
+        assert s.gateway.device_of("docs") == {
+            "os": "Windows 11",
+            "app_version": "1",
+            "plugins": [{"name": "p", "version": "1", "sha256": SHA}],
+            "mcp_programs": [],
+        }
+
+        # The SDK itself never sends these; a host that bypassed it would be refused, as core refuses it.
+        bad = [
+            ManifestDevice(os="o" * 101),
+            ManifestDevice(app_version="v" * 51),
+            ManifestDevice(plugins=[ManifestPlugin(name="p", version="1", sha256="ABC")]),
+            ManifestDevice(plugins=[ManifestPlugin(name=f"p{i}", version="1", sha256=SHA) for i in range(101)]),
+            ManifestDevice(mcp_programs=[ManifestMcpProgram(name="f", program="p" * 256, sha256=SHA)]),
+        ]
+        for device in bad:
+            with pytest.raises(FadenstackApiError) as refused:
+                await resource.report_manifest(manifest(device))
+            assert refused.value.status == 400
+        assert len(s.gateway.manifests) == 1
+
+    async def test_leaves_a_manifest_without_a_block_alone_as_an_older_sdk_sends_it(self) -> None:
+        s = await setup({"model": ok})
+        assert s.client.agent is not None
+        await s.client.agent.report_manifest(AppManifest(app=ManifestApp(name="A"), tools=[]))
+        assert len(s.gateway.manifests) == 1
+        assert s.gateway.device_of("docs") is None

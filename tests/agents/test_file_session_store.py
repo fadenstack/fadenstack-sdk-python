@@ -3,9 +3,9 @@ IndexedDB mechanics do not apply, the retention is by the files' times as .NET p
 does). .NET: `StoreFailureTests.cs` (the two session cases; the approval cases belong to the approval store) and, for the files'
 bytes, `Fadenstack.Agents/Sessions/SessionStore.cs`.
 
-Not yet ported: the `ChatRetentionTests.cs` and `UserStorageTests.cs` cases that run a whole agent against a store (pruning at
-the agent's start, `agent.list_sessions`) need the agent; `TranscriptProtectionTests.cs` (the session stays in memory without a
-protector that encrypts, one warning) needs the agent's builder.
+The `ChatRetentionTests.cs` and `UserStorageTests.cs` cases that run a whole agent against a store are in `test_chat_retention.py`
+and `test_user_stores.py`; `TranscriptProtectionTests.cs` (the session stays in memory without a protector that encrypts, one
+warning) is at the end of `test_secret_stores.py`.
 
 Added for the port: the files' names, folders, line format and protection built byte for byte as .NET writes them and read
 back, what Python writes read back as .NET reads it, `delete_agent`, `agents`, `set_retention`, owner-only modes, and a file

@@ -1,21 +1,19 @@
 """The rules that keep a server-held grant from running on unattended, ported from .NET's `GrantLifecycleTests`: the app's end
 pauses, the next start resumes under 30 minutes and ends over, the lock pauses and ends after 30 minutes, Stop ends every grant,
 the end is near once, and the end says why. The server is the fake gateway; time is a fake clock that moves the device's and the
-server's together. TypeScript: `test/grantLifecycle.test.ts`.
+server's together. TypeScript: `test/grantLifecycle.test.ts`. Every case runs on the whole agent over the fake server that holds
+grants (`fixture()` of `grant_helpers.py`).
 
-Adaptations: TypeScript builds the whole agent with `fixture()` of `test/grantHelpers.ts` (which needs `setup()` of
-`test/helpers.ts`). `FadenstackAgent` is a skeleton in this port, so the cases here run on the stand-in of `grant_support.py`: the
-same grants over the same fake server, with the agent's members the grants read. They move to the real agent with the round that
-ports it. TypeScript's check that the resume showed no card (`rig.s.card.offers`) is that no second sign-in started
-(`step_ups_started`), since the stand-in has no card. The `signal` arguments have no counterpart: Python cancels the task.
-`vi.waitFor` is `wait_for`, which polls the event loop.
+Adaptations: the `signal` arguments have no counterpart: Python cancels the task. `vi.waitFor` is `wait_for`, which polls the
+event
+loop. TypeScript's check that the resume showed no card (`rig.s.card.offers`) is the same here (`card.offers`).
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -29,7 +27,12 @@ from fadenstack.agents.grant_lifecycle import (
 from fadenstack.agents.grants import GrantPlace
 from fadenstack.client import AgentGrant, FadenstackApiError
 
-from .grant_support import OFFERED, Rig
+from .grant_helpers import (
+    OFFERED,
+    Fixture,
+    fixture,
+    isolated_root,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+)
 
 MIN = timedelta(minutes=1)
 REPORT = GrantPlace.document("C:" + chr(92) + "Docs" + chr(92) + "report.docx")
@@ -49,8 +52,11 @@ async def wait_for(condition: Callable[[], bool], seconds: float = 2.0) -> None:
 
 
 class LifeRig:
-    def __init__(self, rig: Rig) -> None:
-        self.s = rig
+    def __init__(self, s: Fixture) -> None:
+        self.s = s
+        self.now = datetime(2026, 11, 12, 9, 0, 0, tzinfo=UTC)
+        s.agent.clock = lambda: self.now
+        s.grants.server_now = self.now
         self.ended: list[GrantEnded] = []
         self.soon: list[GrantEndingSoon] = []
         self.life = self.make()
@@ -60,7 +66,9 @@ class LifeRig:
         async def resolver(place: GrantPlace) -> GrantPlace | None:
             return place
 
-        return LifeRig(await Rig.start(BYPASS_OFFER, resolver))
+        s = await fixture(approvals=BYPASS_OFFER, configure=lambda b: b.use_grant_place_resolver(resolver))
+        await s.agent.start()
+        return LifeRig(s)
 
     def make(self, options: GrantLifecycleOptions | None = None) -> GrantLifecycle:
         """A lifecycle that ticks only when told, as the app's next run would build one."""
@@ -81,7 +89,8 @@ class LifeRig:
         self.life = self.make()
 
     def advance(self, by: timedelta) -> None:
-        self.s.advance(by)
+        self.now += by
+        self.s.grants.server_now = self.now
 
     async def work(self, minutes: int = 30, conversation: str = "c-1") -> AgentGrant:
         return await self.s.agent.grants.grant_work([REPORT], minutes * MIN, conversation)
@@ -93,11 +102,11 @@ class LifeRig:
         return next(g for g in self.s.agent.grants.live if g.id == id)
 
     def requests(self, method: str, suffix: str) -> int:
-        return self.s.requests(method, suffix)
+        return len([r for r in self.s.gateway.requests if r.method == method and r.path.endswith(suffix)])
 
     @property
     def revokes(self) -> int:
-        return self.s.revokes
+        return len([r for r in self.s.gateway.requests if r.method == "DELETE"])
 
     @property
     def remaining(self) -> timedelta:
@@ -154,7 +163,7 @@ class TestTheAppsEndAndTheNextStart:
         assert rig.revokes == 0
         assert rig.ended == []
         assert rig.remaining == 110 * MIN
-        assert rig.s.grants.step_ups_started == 0
+        assert len(rig.s.card.offers) == 0
 
     async def test_ends_a_bypass_paused_for_30_minutes_or_more_at_the_next_start_and_says_so(self, rigs: list[LifeRig]) -> None:
         rig = await started(rigs)

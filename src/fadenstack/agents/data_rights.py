@@ -32,6 +32,14 @@ PARITY: a session's entry in the ZIP keeps the time text the store holds (`2026-
 
 PARITY: an MCP server's address in `mcp/servers.json` is cut by `personal_data.safe_address`, which keeps an http or https
 address only (an address of another scheme becomes an empty text); .NET keeps the scheme and server of any absolute address.
+
+PARITY: `unreadable` counts the session files that cannot be read at all, as .NET's ("session file(s) could not be read");
+a damaged line inside a readable file is skipped by the store and reported through its `on_problem`. TypeScript counts each
+damaged entry (it reads entry by entry from IndexedDB).
+
+PARITY: the files of a person's `preferences` folder go into the ZIP as they are, as .NET's; TypeScript reads each row of its
+databases, counts one that is not plain data as unreadable and leaves it out. The plain-data check here is the export
+document's (`personal_data.read_personal_databases`).
 """
 
 from __future__ import annotations
@@ -844,7 +852,7 @@ async def write_export(
                     zip_.add_text(f"sessions/{agent}/{paths.safe_name(info.id)}.json", _entries_json(entries))
                     session_count += 1
                 except (SecretProtectionError, ValueError):
-                    unreadable += 1  # damaged, or another user's: it cannot be read, so it cannot be handed over
+                    unreadable += 1  # damaged, or another user's: it cannot be read, so it cannot be handed over; PARITY: a file
         for agent in approval_agents:
             listed = await approvals.list(agent)
             if listed:

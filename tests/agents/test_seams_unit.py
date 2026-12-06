@@ -5,11 +5,9 @@ TypeScript: `test/seams.test.ts` (groups "output declarations" and "the provenan
 Adaptations: a bad value is `ValueError` (PORTING.md section 5; TypeScript: `TypeError`); the reserved names are an
 immutable tuple (TypeScript: a frozen array).
 
-Not yet ported (cases that need a whole agent, `setup()` / `FadenstackAgent.createBuilder()` of `test/helpers.ts`):
-- seams.test.ts, group "output declarations": "go in the app manifest as a list, with the edit kind when it is fixed".
-- seams.test.ts, group "tool services" (all three cases) and group "receipts" (both cases).
-- toolSources.test.ts: every case of "a tool source that changes" except `isChangingToolSource`, every case of "tools on request",
-  and, for each reserved name, both generated cases (they use `addTools`, a module, `OnRequestTools` and a started agent).
+The `seams.test.ts` cases that need a whole agent (the manifest case, "tool services", "receipts") are `test_seams.py`.
+
+The cases of `toolSources.test.ts` that need a whole agent are in `test_tool_sources.py`.
 """
 
 from __future__ import annotations

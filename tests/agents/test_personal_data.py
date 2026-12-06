@@ -2,8 +2,7 @@
 whole export over IndexedDB (`fake-indexeddb`), which has no counterpart here; the cases below test the allowlist reader over
 files, as .NET's export (`DataRights.cs`) reads them, and the pure functions of `personalData.ts`.
 
-Not yet ported: the export itself (`dataRights.ts`, `DataRights.cs`) and the cases of `personalExport.test.ts` that go through it;
-the databases of the modules that are not ported yet (skills, MCP servers, provenance, the log).
+The export through a whole agent, and the cases of `personalExport.test.ts` that go through it, are in `test_personal_export.py`.
 """
 
 from __future__ import annotations

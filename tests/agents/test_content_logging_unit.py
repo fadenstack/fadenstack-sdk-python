@@ -1,8 +1,7 @@
 """Added for the port: the content-logging switch, directly. TypeScript tests it through a whole agent
-(`test/contentLogging.test.ts`, which needs `setup()` from `test/helpers.ts`, not ported yet; the cases that read the hooks'
-`messages` and `text` belong to the agent and stay there). The expected values are those assertions': off until started, the
-timer's duration, ended by the clock when the timer never fired, a timer that fires early waits again, the log lines, the
-refusals, and 15 minutes to 24 hours with its edges.
+(`test/contentLogging.test.ts`, ported in `test_content_logging.py`). The expected values are those assertions': off until
+started, the timer's duration, ended by the clock when the timer never fired, a timer that fires early waits again, the log
+lines, the refusals, and 15 minutes to 24 hours with its edges.
 
 Adaptations: the clock is an aware `datetime`, the durations are `timedelta`s, a duration out of range is a `ValueError`
 (TypeScript: `RangeError`), and a duration that is not a `timedelta` is a `TypeError`.

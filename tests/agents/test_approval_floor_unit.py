@@ -1,7 +1,7 @@
 """The approval floor's list: the seven items nothing skips, the two not marked yet, and destructive calls apart. Added for the
 port. The first case is TypeScript's `test/approvalFloor.test.ts`, group "the approval floor: the list", without its check of
 the Approvals help page (that page is not part of this repository) and its `Object.isFrozen` checks (see the last case). The
-cases that run a whole agent at each level (ask, auto, bypass) wait for the agent.
+cases that run a whole agent at each level (ask, auto, bypass) are in `test_approval_floor.py`.
 """
 
 from __future__ import annotations

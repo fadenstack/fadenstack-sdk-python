@@ -1,5 +1,5 @@
 """Added for the port: the backend seam and `ServerBackend`, directly. TypeScript tests them through a whole agent
-(`test/backend.test.ts`, which needs `setup()` from `test/helpers.ts`, not ported yet): the governed backend passes the
+(`test/backend.test.ts`, ported in `test_backend.py`): the governed backend passes the
 server's errors through unchanged, refuses a route without a request while the organisation has the agent off, and lets the
 profile, the events and the manifest through.
 """

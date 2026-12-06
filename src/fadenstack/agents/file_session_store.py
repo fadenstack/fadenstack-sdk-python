@@ -68,6 +68,10 @@ class FileSessionStore:
     computed from the lines on every call, so only what is shown differs.
 
     PARITY: `delete_agent` is TypeScript's (the per-app removal); .NET's store has none, its data removal deletes the folders.
+
+    PARITY: a line is the protected JSON of its entry alone, as .NET's, so a line copied into another session's file reads
+    there. TypeScript binds each record to its database, session and sequence number (the AES-GCM additional data) and treats
+    a moved record as absent. Binding the line to its place changes the file format both SDKs read.
     """
 
     def __init__(

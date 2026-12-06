@@ -12,7 +12,7 @@ Not yet ported:
   from another person's log does not hold").
 - the six machine policy cases and "without a policy the retention is not set" (TypeScript and .NET): they need `MachinePolicy`,
   which is not ported yet. `AuditRetention` itself is tested at the end.
-- the AuditWiring cases (the agent writes the record, the events carry the hash): they need a whole agent.
+- the AuditWiring cases (the agent writes the record, the events carry the hash) are in `test_audit_wiring.py`.
 
 Added for the port (at the end): files that are exactly the bytes the .NET SDK writes (a chain, its key, its head, its anchor)
 read and verified,

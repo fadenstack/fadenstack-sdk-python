@@ -4,10 +4,8 @@ read_result" (the six cases that call `readFromTranscript` directly).
 
 Adaptations: lengths and places count code points (PORTING.md section 4).
 
-Not yet ported (the cases of the same file that need a whole agent, `setup()` of `test/helpers.ts`; they are listed in the
-docstring of `test_compaction.py`):
-- group "part B: in a session" (all seven cases: they need the agent, the fake gateway, `read_result` as a tool and the stages,
-  among them the guard cases "when an app's stage drops read_result ..." and "when a stage takes read_result out later ...").
+The cases of the same file that need a whole agent (group "part B: in a session", seven cases) are at the end of
+`test_compaction.py`.
 """
 
 from __future__ import annotations

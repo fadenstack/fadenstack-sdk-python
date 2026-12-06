@@ -56,3 +56,143 @@ reason = "an options object is the keyword-only parameters of create_agent (PORT
 [rename.ListModelsOptions]
 python = "-"
 reason = "an options object is the keyword-only parameters of list_models (PORTING.md section 3)"
+
+# fadenstack.agents
+
+[rename.IndexedDbSessionStore]
+python = "FileSessionStore"
+reason = "a browser store; on a device the SDK keeps the .NET SDK's file of the same data (PORTING.md section 1)"
+
+[rename.IndexedDbApprovalStore]
+python = "FileApprovalStore"
+reason = "a browser store; on a device the SDK keeps the .NET SDK's file of the same data (PORTING.md section 1)"
+
+[rename.IndexedDbAuditLog]
+python = "FileAuditLog"
+reason = "a browser store; on a device the SDK keeps the .NET SDK's file of the same data (PORTING.md section 1)"
+
+[rename.IndexedDbReasoningStore]
+python = "FileReasoningStore"
+reason = "a browser store; on a device the SDK keeps the .NET SDK's file of the same data (PORTING.md section 1)"
+
+[rename.IndexedDbChatRetentionStore]
+python = "FileChatRetentionStore"
+reason = "a browser store; on a device the SDK keeps the .NET SDK's file of the same data (PORTING.md section 1)"
+
+[rename.IndexedDbAppRecords]
+python = "FileAppRecords"
+reason = "a browser store; on a device the SDK keeps the .NET SDK's file of the same data (PORTING.md section 1)"
+
+[rename.IndexedDbWebSearchStore]
+python = "FileWebSearchStore"
+reason = "a browser store; on a device the SDK keeps the .NET SDK's file of the same data (PORTING.md section 1)"
+
+[rename.BrowserLog]
+python = "FileLog"
+reason = "the browser's log database; on a device the SDK writes the .NET SDK's log files (PORTING.md section 1)"
+
+[rename.IndexedDbKeyStore]
+python = "-"
+reason = "the browser's key database; on a device keys stay in the system's key store (fadenstack.secrets)"
+
+[rename.BROWSER_LOG_DATABASE]
+python = "-"
+reason = "the browser's log database has no device counterpart (PORTING.md section 1)"
+
+[rename.WebCryptoSecretProtector]
+python = "-"
+reason = "WebCrypto; on a device fadenstack.secrets.default_protector() protects (DPAPI, Keychain, Secret Service)"
+
+[rename.browserSecretProtector]
+python = "-"
+reason = "WebCrypto; on a device fadenstack.secrets.default_protector() protects (DPAPI, Keychain, Secret Service)"
+
+[rename.KeySource]
+python = "-"
+reason = "a WebCrypto key's source; on a device the system's key store holds it (fadenstack.secrets)"
+
+[rename.recordContext]
+python = "-"
+reason = "the additional data of a WebCrypto record; the .NET file formats carry no such context"
+
+[rename.HostData]
+python = "-"
+reason = "a host's IndexedDB databases and localStorage keys; on a device a host's folders are its own"
+
+[rename.HostIdentity]
+python = "-"
+reason = "an identity for deleteHostIdentityData, which has no device counterpart (a host's IndexedDB data)"
+
+[rename.HostIdentityData]
+python = "-"
+reason = "a host's IndexedDB databases and localStorage keys per identity; no device counterpart"
+
+[rename.CONTENT_LOGGING_DEFAULT_MS]
+python = "CONTENT_LOGGING_DEFAULT"
+reason = "durations are timedelta, named without the unit"
+
+[rename.CONTENT_LOGGING_MAX_MS]
+python = "CONTENT_LOGGING_MAX"
+reason = "durations are timedelta, named without the unit"
+
+[rename.CONTENT_LOGGING_MIN_MS]
+python = "CONTENT_LOGGING_MIN"
+reason = "durations are timedelta, named without the unit"
+
+[rename.toolHook]
+python = "ToolHook"
+reason = "an object of functions is a class of static methods; `continue` is `continue_` (a keyword)"
+
+[rename.BrowserLogOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.IndexedDbApprovalStoreOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.IndexedDbAuditLogOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.IndexedDbChatRetentionStoreOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.IndexedDbKeyStoreOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.IndexedDbReasoningStoreOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.IndexedDbSessionStoreOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.FenceTextOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.FenceUntrustedOptions]
+python = "-"
+reason = "an options object is keyword-only parameters (PORTING.md section 3)"
+
+[rename.HostCommandOptions]
+python = "-"
+reason = "an options object is keyword-only parameters of ChatSession.invoke_tool and stream_tool (PORTING.md section 3)"
+
+[rename.SendOptions]
+python = "-"
+reason = "an options object is keyword-only parameters of ChatSession.send and stream (PORTING.md section 3)"
+
+[rename.ToolSpec]
+python = "-"
+reason = "an options object is the keyword-only parameters of define_tool (PORTING.md section 3)"
+
+# fadenstack.testing
+
+[rename.ToolContextOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of tool_context (PORTING.md section 3)"

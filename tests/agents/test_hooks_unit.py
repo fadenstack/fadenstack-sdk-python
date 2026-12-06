@@ -1,5 +1,5 @@
 """Added for the port: the hook API and its runner, directly. TypeScript tests them through a whole agent (`test/hooks.test.ts`,
-which needs `setup()` from `test/helpers.ts`, not ported yet); the expected values are those assertions': a deny's reason is
+ported in `test_hooks.py`); the expected values are those assertions': a deny's reason is
 cut to 500 characters, at most 8 notes of 64 and 200 characters, the before-hooks stop after a deny, a hook that throws is
 logged by its name and the error's type, never its message, and there is no answer that approves.
 

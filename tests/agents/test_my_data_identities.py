@@ -5,9 +5,9 @@ Adaptations: the TypeScript cases write IndexedDB databases and `localStorage` k
 data root's `users`, as the .NET cases do (the chats are `.jsonl` files). The cases that go through a whole agent
 (`MyDataIdentitiesAsync`, `DeleteMyDataAsync`) are run on `list_identities`, `confirm_identities` and `delete_my_data`.
 
-Not yet ported: the cases that need the agent itself (`FadenstackAgent`, `FakeGateway`, `AgentTokenProvider.ForgetAsync` and its
-key, "An app records the server its identity uses" through `StartAsync`); the TypeScript cases of `parseStoreName` and
-`principalOf` (IndexedDB database names: a device has none).
+IndexedDB database names).
+are in `test_my_data_identities_agent.py`, with the TypeScript cases that are not portable (`parseStoreName` and `principalOf`:
+IndexedDB database names).
 
 Added for the port: `clean_server_url`, a link in `users`, and the guard of `remove_identity` against a name that is not one
 folder below `users`.

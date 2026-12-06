@@ -7,8 +7,9 @@ client untouched when the build fails), `test/seams.test.ts` (a tool service add
 below one), `test/logging.test.ts` (a logger without a log method) and `test/machinePolicy.test.ts` (only a machine policy).
 
 Not yet ported (they need `setup()`, a whole agent): the rest of `standalone.test.ts` (an agent on an endpoint talks, the
-definition's tools, the person's language), the stage order seen in a request, the content logging timers, and every case of
-`backend.test.ts`, `machinePolicy.test.ts` and `dataRights.test.ts` that starts a session.
+definition's tools, the person's language) and the stage order seen in a request. The content logging timers,
+`backend.test.ts`, `machinePolicy.test.ts` and `dataRights.test.ts` are in `test_content_logging.py`, `test_backend.py`,
+`test_machine_policy_agent.py` and `test_data_rights_agent.py`.
 """
 
 from __future__ import annotations
@@ -117,7 +118,7 @@ def host_client(agent: str = "docs") -> FadenstackClient:
     return FadenstackClient(server_url="https://faden.test", agent=agent)
 
 
-# ---- the build rules (I03 commit 8) ----
+# ---- the build rules ----
 
 
 def test_refuses_a_server_and_an_endpoint_together() -> None:
@@ -309,7 +310,7 @@ def test_a_module_without_a_name_is_configured_but_not_listed(created: Created) 
     assert created.last.modules == ()
 
 
-# ---- the instructions (I03 commit 4a) ----
+# ---- the instructions ----
 
 
 def test_the_instructions_go_first_the_definitions_then_the_persons_own(created: Created) -> None:

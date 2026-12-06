@@ -6,11 +6,9 @@ Adaptations: the TypeScript log keeps whole events in IndexedDB; the files keep 
 `file_log`). The .NET tests that go through `FadenstackAgent.DeleteMyDataAsync` need a whole agent; they are tested here on the
 removal functions that call makes.
 
-Not yet ported:
-- TypeScript: the batching of IndexedDB writes, the per-person database and its removal with the person's data
-  (`usePrincipal`); the events' fields and scope are not in a line.
-- .NET `LogRemovalTests`: the four cases through `DeleteMyDataAsync` (the report of the removal, the 2092 entry reaching the
-  other loggers) need the agent's data-removal round.
+The cases that run a whole agent (`use_browser_log`, the removal through `delete_my_data`, the report of the removal reaching the
+other loggers) are in `test_browser_log.py`, with the list of where each TypeScript case went and which are not portable (the
+batching of IndexedDB writes, the per-person database).
 
 Added for the port (at the end): the line as .NET's bytes, `entries` reading it back, `tee_loggers`, `retention_days`.
 """

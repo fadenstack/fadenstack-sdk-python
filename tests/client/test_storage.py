@@ -205,6 +205,7 @@ def test_an_id_that_starts_with_the_marker_gets_its_own_folder_and_other_ids_sta
 
 
 def test_the_real_roots_are_absolute_and_in_the_users_own_folders() -> None:
+    storage.set_fallback_root_for_tests(None)  # the suite's own (conftest.py); this test only names the folders, it writes none
     for root in (storage.data_root(), storage.settings_root(), storage.log_root()):
         assert os.path.isabs(root)
         assert root.endswith(("Fadenstack", os.path.join("Fadenstack", "logs")))

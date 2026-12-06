@@ -106,7 +106,10 @@ def adopt_user_data(user_id: str, logger: FadenstackLogger | None = None) -> Non
     nothing moves again -- one person's data must never go to another. The standalone principal never adopts them, and its
     folder does not count as a user's: a governed person signing in later still gets their older chats, and a standalone start
     never takes them. Logs the result (folder count or failure kind; never the user or a path). .NET:
-    `UserDataMigration.Adopt`."""
+    `UserDataMigration.Adopt`.
+
+    PARITY: TypeScript moves nothing to a user; what an older SDK kept in its shared databases stays there. The folders are
+    .NET's, which both SDKs read, so the move is .NET's."""
     if user_id == paths.STANDALONE_USER_ID:
         return
     try:

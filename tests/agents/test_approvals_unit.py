@@ -1,8 +1,8 @@
 """Added for the port: the approvals module's request, decision, reason cleaning, scopes and handlers, directly.
 
-TypeScript tests these through a whole agent (`test/approvals.test.ts`, which needs `setup()` from `test/helpers.ts`, not
-ported yet); the expected values are those assertions' (500 characters, line breaks kept, nothing left is undefined) and the
-limit at, below and above its edge.
+TypeScript tests these through a whole agent (`test/approvals.test.ts`, ported in
+`test_approvals.py`); the expected values are those assertions' (500 characters, line breaks kept, nothing left is undefined)
+and the limit at, below and above its edge.
 """
 
 import dataclasses

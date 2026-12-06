@@ -7,11 +7,10 @@ own" is the stores' own cases (`test_file_session_store.py`, `test_approval_stor
 (`withinServerRetention`, `toLocalRetention`, the server's limit) are in `test_session_store.py` and `test_models.py`. The
 cases that go through an agent are run on `build_export`, `write_export`, `delete_sdk_data` and `delete_my_data`.
 
-Not yet ported: the cases that need the agent itself (`FadenstackAgent`, `FakeGateway`, sending a turn after a removal, the
-session limit the agent applies at start, `UseHostData` as a builder method, the agent's sign-in token that a removal keeps),
-the TypeScript cases of a browser without IndexedDB (Node) and of the host's own `localStorage` keys and databases (a device has
-neither), and the .NET export cases that read the agent's own start (`apps/docs-assistant.json`, `audit/tool-calls.csv` written
-by an agent run).
+The cases that run a whole agent (`FadenstackAgent` on the `FakeGateway`: the stores it keeps, the export and deletion through
+it, the session limit it applies) are in `test_data_rights_agent.py`, with the TypeScript cases that are not portable (a browser's
+IndexedDB, `localStorage` and WebCrypto key). Not yet ported: the .NET export cases that read the agent's own start
+(`apps/docs-assistant.json`, `audit/tool-calls.csv` written by an agent run).
 
 Added for the port: the order of the removal (.NET's: the identities are checked, then `before_removal`, the SDK's data, the
 other identities', the log files, the host's), what a failing `before_removal` leaves, and the three log events.

@@ -3,11 +3,9 @@
 gives a source (`AgentContext`) and for the session (only its id is read), so that no whole agent is needed. The TypeScript
 test file has no case for `rank` itself; its cases are Python-only checks of the same function (.NET `McpText.Rank`).
 
-Not yet ported (they need `setup()`, a whole agent, or the fake gateway): the offers a model request carries (`toolNames` of
-each request), a read-only turn getting `find_tool` but no write tool, the approval of a tool found by search (asked once; no
-"Allow always"), find_tool needing no server check per call, the app manifest as the gateway received it, and the cases of the
-file's first half (a tool source that changes between turns, a source that fails, a reserved name left out of a source and
-logged as 2016 and 2017).
+The cases that go through a whole agent (the offers a model request carries, a read-only turn, the approval of a tool found by
+search, find_tool and the server check, the app manifest, the tools of a source that changes, the reserved names) are in
+`test_tool_sources.py`.
 """
 
 from __future__ import annotations

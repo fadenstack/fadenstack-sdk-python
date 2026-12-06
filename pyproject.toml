@@ -93,6 +93,7 @@ reportMissingTypeStubs = false
 
 [[tool.pyright.executionEnvironments]]
 root = "tests"
+extraPaths = ["tools"]
 reportPrivateUsage = false
 
 [tool.pytest.ini_options]

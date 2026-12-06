@@ -1,20 +1,11 @@
 """How long old chats are kept: the person's choice, who decides, and the file the choice is kept in. TypeScript:
-`test/chatRetention.test.ts` (the limits' bounds; the IndexedDB cases do not apply). .NET: `ChatRetentionTests.cs` (the choice's
-bounds, the stored choice and its file).
+`test/chatRetention.test.ts` (the choice and its file; the agent's cases at the end, on the person's files). .NET:
+`ChatRetentionTests.cs` (the choice's bounds, the stored choice and its file).
 
-Not yet ported: the cases that run an agent (`Standalone_defaults_to_on_with_90_days_and_50_chats`,
-`The_apps_limits_give_the_default`, `Pruning_runs_at_start_and_keeps_the_newest_fifty_not_older_than_ninety_days`,
-`An_idle_profile_ages_out_at_start`, `Off_keeps_everything_at_start_and_when_a_chat_is_created`,
-`A_change_persists_for_the_person_and_survives_a_new_agent`, `Turning_it_on_prunes_at_once`, `Lowering_a_limit_prunes_at_once`,
-`The_chat_that_is_open_is_never_deleted`, `A_new_chat_counts_among_the_chats_kept`, the governed cases
-`Governed_ignores_the_persons_choice_and_follows_the_stricter_server_limit`,
-`Governed_takes_the_apps_limit_when_it_is_stricter_and_says_when_the_server_sets_none` and
-`A_governed_agent_follows_its_server_not_the_policy`, `One_persons_choice_is_not_anothers` as an agent start,
-`The_export_and_the_deletion_include_the_choice`) need the agent, its session store and the export; the store's and the
-file store's side of each is tested here. The machine policy cases
-(`The_machine_policy_fixes_it_and_the_persons_choice_cannot_change_it`, `The_machine_policy_can_turn_pruning_off`,
-`The_policy_entry_reads_with_defaults_and_warns_about_what_it_does_not_understand`) need the machine policy, which is not ported.
-The pruning itself is tested in `test_file_session_store.py`.
+Not portable: "an earlier database (version 1, thinking level only) gets the new store" (an IndexedDB schema upgrade: the choice
+and the thinking level are two files here, which `test_the_thinking_level_and_the_retention_share_the_preferences_folder`
+checks). The cases "refuses the limits", "allows the bounds themselves" and "a damaged stored choice counts as none" are the first
+half of this file, on the choice and the file store.
 
 Added for the port: the file's bytes as .NET writes them and reads them, `chat_retention_choice`, `chat_retention_from_app`,
 `chat_retention_choice_of`, `chat_retention_state`, `retention_limits`, `is_valid_retention_days`, `is_valid_retention_chats` and
@@ -23,12 +14,18 @@ Added for the port: the file's bytes as .NET writes them and reads them, `chat_r
 
 from __future__ import annotations
 
+import io
 import json
-from collections.abc import Iterator
+import os
+import zipfile
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from fadenstack.agents.agent import FadenstackAgent
+from fadenstack.agents.builder import AgentBuilder
 from fadenstack.agents.chat_retention import (
     CHAT_RETENTION_LIMITS,
     DEFAULT_CHAT_RETENTION,
@@ -46,9 +43,19 @@ from fadenstack.agents.chat_retention import (
     is_valid_retention_days,
     retention_limits,
 )
+from fadenstack.agents.file_session_store import FileSessionStore
+from fadenstack.agents.machine_policy import MachinePolicy
+from fadenstack.agents.my_data import DataScope, MyDataOptions
+from fadenstack.agents.reasoning import ReasoningLevel
 from fadenstack.agents.session_store import SessionRetention
+from fadenstack.agents.transcript import EntryTypes, TranscriptEntry
 from fadenstack.agents.user_data import PrincipalIds, user_data_folder
 from fadenstack.client.storage import paths
+from fadenstack.testing import FakeAgent, FakeGateway
+from fadenstack.testing.fake_gateway import FakeReply
+
+from .agent_level_support import SLUG, USERS, agent_for, file_exists, standalone_agent
+from .my_data_support import PROTECTOR
 
 
 @pytest.fixture(autouse=True)
@@ -251,3 +258,317 @@ async def test_the_memory_store_keeps_the_choice_for_the_run() -> None:
     assert await store.get() is None
     await store.set(ChatRetentionChoice(False, 7, 9))
     assert await store.get() == ChatRetentionChoice(False, 7, 9)
+
+
+# -- the agent (TypeScript: "chat retention"; the IndexedDB databases are the person's files) --------------------------------
+
+DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
+STANDALONE = "standalone"
+GOVERNED = "user-1"
+
+
+def seed_folder(user: str) -> str:
+    return os.path.join(paths.user(user), "sessions")
+
+
+async def seed(user: str, agent: str, count: int, age: timedelta, step: timedelta = timedelta(minutes=1)) -> list[str]:
+    """Saves `count` chats of `agent` in the person's own sessions folder; chat i is `age + i * step` old, newest first. A
+    chat's age is its file's time. Returns the ids."""
+    store = FileSessionStore(seed_folder(user), PROTECTOR, SessionRetention(max_sessions=100_000, max_age_days=100_000))
+    ids: list[str] = []
+    for i in range(count):
+        session_id = f"c{i:03d}"
+        moment = datetime.now(UTC) - age - i * step
+        await store.append(
+            agent,
+            session_id,
+            TranscriptEntry(
+                id=f"e-{session_id}",
+                parent_id=None,
+                timestamp=moment.isoformat(),
+                type=EntryTypes.SESSION_START,
+                turn_id=None,
+                status=None,
+                data={},
+            ),
+        )
+        file = os.path.join(seed_folder(user), agent, f"{session_id}.jsonl")
+        os.utime(file, (moment.timestamp(), moment.timestamp()))
+        ids.append(session_id)
+    return ids
+
+
+def preferences_of(user: str) -> str:
+    return os.path.join(paths.user(user), "preferences")
+
+
+async def kept(agent: FadenstackAgent) -> list[str]:
+    return sorted(s.id for s in await agent.list_sessions())
+
+
+async def governed(
+    local_retention: object = None, configure: Callable[[AgentBuilder], AgentBuilder] | None = None
+) -> FadenstackAgent:
+    options = {} if local_retention is None else {"local_retention": local_retention}
+    gateway = FakeGateway(
+        users=USERS,
+        principal=True,
+        model=lambda _r: FakeReply(text="Hello."),
+        agents=[FakeAgent(slug="docs", **options)],  # type: ignore[arg-type]
+    )
+
+    def with_protector(builder: AgentBuilder) -> AgentBuilder:
+        builder.use_secret_protector(PROTECTOR)
+        return configure(builder) if configure is not None else builder
+
+    return await agent_for(gateway, "anna@example.com", with_protector, memory_sessions=False)
+
+
+def shape(state: ChatRetentionState) -> tuple[object, ...]:
+    return (
+        state.control,
+        state.auto_delete,
+        state.max_age_days,
+        state.max_sessions,
+        state.organisation_sets_limit,
+        state.can_change,
+    )
+
+
+# -- standalone: the person chooses
+
+
+async def test_defaults_to_on_90_days_50_chats_or_the_apps_limits() -> None:
+    agent = standalone_agent()
+    await agent.start()
+    assert shape(agent.chat_retention) == (ChatRetentionControl.PERSON, True, 90, 50, False, True)
+    app = standalone_agent(configure=lambda b: b.use_session_retention(SessionRetention(max_sessions=20, max_age_days=30)))
+    await app.start()
+    state = app.chat_retention
+    assert [state.auto_delete, state.max_age_days, state.max_sessions] == [True, 30, 20]
+    await agent.dispose()
+    await app.dispose()
+
+
+async def test_prunes_at_start_the_newest_50_none_older_than_90_days() -> None:
+    await seed(STANDALONE, SLUG, 60, HOUR)
+    await seed(STANDALONE, "old-agent-chat", 0, timedelta())
+    agent = standalone_agent()
+    await agent.start()
+    ids = await kept(agent)
+    assert len(ids) == 50
+    assert "c049" in ids
+    assert "c050" not in ids
+    await agent.dispose()
+
+
+async def test_lets_an_idle_profile_age_out_at_start() -> None:
+    await seed(STANDALONE, SLUG, 3, 120 * DAY)
+    agent = standalone_agent()
+    await agent.start()
+    assert await kept(agent) == []
+    await agent.dispose()
+
+
+async def test_off_keeps_everything_at_start_and_when_a_chat_is_created() -> None:
+    await FileChatRetentionStore(preferences_of(STANDALONE)).set(
+        chat_retention_choice(auto_delete=False, max_age_days=30, max_sessions=5)
+    )
+    await seed(STANDALONE, SLUG, 12, 200 * DAY)
+    agent = standalone_agent()
+    await agent.start()
+    assert agent.chat_retention.auto_delete is False
+    assert len(await kept(agent)) == 12
+    await (await agent.start_session()).send("Hi")
+    await agent.start_session()
+    assert len(await agent.list_sessions()) >= 12
+    ids = await kept(agent)
+    assert "c000" in ids
+    assert "c011" in ids
+    await agent.dispose()
+
+
+async def test_keeps_the_persons_change_per_person_and_a_new_agent_reads_it() -> None:
+    first = standalone_agent()
+    state = await first.set_chat_retention(ChatRetentionChoice(auto_delete=False, max_age_days=7, max_sessions=9))
+    assert shape(state)[:4] == (ChatRetentionControl.PERSON, False, 7, 9)
+    await first.dispose()
+    assert file_exists(os.path.join(preferences_of(STANDALONE), "retention.json"))
+
+    second = standalone_agent()
+    await second.start()
+    state = second.chat_retention
+    assert [state.auto_delete, state.max_age_days, state.max_sessions] == [False, 7, 9]
+    await second.dispose()
+
+    # A governed person's folder is another one: nothing of it is there.
+    assert await FileChatRetentionStore(preferences_of(GOVERNED)).get() is None
+
+
+async def test_the_thinking_level_and_the_retention_share_the_preferences_folder_without_disturbing_each_other() -> None:
+    agent = standalone_agent()
+    await agent.set_chat_retention(ChatRetentionChoice(auto_delete=True, max_age_days=10, max_sessions=10))
+    await agent.set_reasoning(ReasoningLevel.LOW)
+    await agent.dispose()
+    again = standalone_agent()
+    await again.start()
+    assert [again.reasoning_choice, again.chat_retention.max_age_days] == [ReasoningLevel.LOW, 10]
+    await again.dispose()
+
+
+async def test_turning_it_on_prunes_at_once() -> None:
+    await FileChatRetentionStore(preferences_of(STANDALONE)).set(chat_retention_choice(auto_delete=False))
+    await seed(STANDALONE, SLUG, 10, HOUR)
+    agent = standalone_agent()
+    await agent.start()
+    assert len(await kept(agent)) == 10
+    await agent.set_chat_retention(ChatRetentionChoice(auto_delete=True, max_age_days=90, max_sessions=4))
+    assert await kept(agent) == ["c000", "c001", "c002", "c003"]
+    await agent.dispose()
+
+
+async def test_lowering_a_limit_prunes_at_once() -> None:
+    await seed(STANDALONE, SLUG, 6, 10 * DAY)
+    agent = standalone_agent()
+    await agent.start()
+    assert len(await kept(agent)) == 6
+    await agent.set_chat_retention(ChatRetentionChoice(auto_delete=True, max_age_days=5, max_sessions=50))
+    assert await kept(agent) == []
+    await agent.dispose()
+
+
+async def test_never_deletes_the_chat_that_is_open() -> None:
+    await FileChatRetentionStore(preferences_of(STANDALONE)).set(chat_retention_choice(auto_delete=False))
+    ids = await seed(STANDALONE, SLUG, 5, 200 * DAY)
+    agent = standalone_agent()
+    await agent.start()
+    opened = await agent.open_session(ids[2])
+    await agent.set_chat_retention(ChatRetentionChoice(auto_delete=True, max_age_days=30, max_sessions=1))
+    assert await kept(agent) == [opened.id]
+    await agent.dispose()
+
+
+async def test_counts_a_new_chat_among_the_chats_kept() -> None:
+    await FileChatRetentionStore(preferences_of(STANDALONE)).set(chat_retention_choice(max_sessions=3))
+    await seed(STANDALONE, SLUG, 3, HOUR)
+    agent = standalone_agent()
+    await agent.start()
+    created = await agent.start_session()
+    ids = await kept(agent)
+    assert len(ids) == 3
+    assert created.id in ids
+    await agent.dispose()
+
+
+# -- governed: the server decides
+
+
+async def test_governed_ignores_the_persons_choice_and_follows_the_stricter_server_limit() -> None:
+    await FileChatRetentionStore(preferences_of(GOVERNED)).set(
+        chat_retention_choice(auto_delete=False, max_age_days=3650, max_sessions=10_000)
+    )
+    await seed(GOVERNED, "docs", 8, HOUR)
+    agent = await governed({"max_sessions": 3})
+    await agent.start()
+    assert shape(agent.chat_retention) == (ChatRetentionControl.ORGANISATION, True, 90, 3, True, False)
+    assert len(await kept(agent)) == 3
+    after = await agent.set_chat_retention(ChatRetentionChoice(auto_delete=False, max_age_days=1, max_sessions=1))
+    assert after == agent.chat_retention
+    stored = await FileChatRetentionStore(preferences_of(GOVERNED)).get()
+    assert stored is not None
+    assert (stored.auto_delete, stored.max_age_days) == (False, 3650)  # untouched
+    assert len(await kept(agent)) == 3
+    await agent.dispose()
+
+
+async def test_governed_takes_the_apps_limit_when_it_is_stricter_and_says_when_the_server_sets_none() -> None:
+    def app_limits(builder: AgentBuilder) -> AgentBuilder:
+        return builder.use_session_retention(SessionRetention(max_sessions=10, max_age_days=20))
+
+    plain = await governed(None, app_limits)
+    await plain.start()
+    state = plain.chat_retention
+    assert (state.control, state.max_age_days, state.max_sessions, state.organisation_sets_limit) == (
+        ChatRetentionControl.ORGANISATION,
+        20,
+        10,
+        False,
+    )
+    stricter = await governed({"max_sessions": 50, "max_age_days": 7}, app_limits)
+    await stricter.start()
+    assert [stricter.chat_retention.max_age_days, stricter.chat_retention.max_sessions] == [7, 10]
+    await plain.dispose()
+    await stricter.dispose()
+
+
+# -- the machine policy
+
+
+def fixed(text: str) -> MachinePolicy:
+    return MachinePolicy.from_json('{"chatRetention":' + text + "}")
+
+
+async def test_the_machine_policy_fixes_it_and_the_persons_choice_cannot_change_it() -> None:
+    await FileChatRetentionStore(preferences_of(STANDALONE)).set(chat_retention_choice(auto_delete=False))
+    await seed(STANDALONE, SLUG, 6, HOUR)
+    agent = standalone_agent(fixed('{"autoDelete":true,"maxAgeDays":30,"maxSessions":4}'))
+    await agent.start()
+    assert shape(agent.chat_retention) == (ChatRetentionControl.MACHINE_POLICY, True, 30, 4, False, False)
+    assert len(await kept(agent)) == 4
+    await agent.set_chat_retention(ChatRetentionChoice(auto_delete=True, max_age_days=90, max_sessions=50))
+    assert agent.chat_retention.max_sessions == 4
+    stored = await FileChatRetentionStore(preferences_of(STANDALONE)).get()
+    assert stored is not None
+    assert stored.auto_delete is False
+    await agent.dispose()
+
+
+async def test_the_machine_policy_can_turn_pruning_off() -> None:
+    await seed(STANDALONE, SLUG, 6, 400 * DAY)
+    agent = standalone_agent(fixed('{"autoDelete":false}'))
+    await agent.start()
+    assert len(await kept(agent)) == 6
+    await agent.dispose()
+
+
+def test_the_policy_entry_reads_with_defaults_and_warns_about_what_it_does_not_understand_without_echoing_the_value() -> None:
+    full = fixed('{"autoDelete":true,"maxAgeDays":30,"maxSessions":100}')
+    assert full.chat_retention == ChatRetentionChoice(auto_delete=True, max_age_days=30, max_sessions=100)
+    assert full.warnings == ()
+    assert "chatRetention" in full.locked
+    assert MachinePolicy.NONE.chat_retention is None
+    assert fixed("{}").chat_retention == ChatRetentionChoice(auto_delete=True, max_age_days=90, max_sessions=50)
+    bad = fixed('{"autoDelete":"yes","maxAgeDays":0,"maxSessions":2.5,"colour":1}')
+    assert bad.chat_retention == ChatRetentionChoice(auto_delete=True, max_age_days=90, max_sessions=50)
+    assert len(bad.warnings) == 4
+    assert "yes" not in " ".join(bad.warnings)
+    not_object = fixed('"30"')
+    assert not_object.chat_retention == ChatRetentionChoice(auto_delete=True, max_age_days=90, max_sessions=50)
+    assert len(not_object.warnings) == 1
+
+
+async def test_a_governed_agent_follows_its_server_not_the_policy() -> None:
+    agent = await governed({"max_sessions": 7}, lambda b: b.use_machine_policy(fixed('{"autoDelete":false}')))
+    await agent.start()
+    state = agent.chat_retention
+    assert (state.control, state.max_sessions) == (ChatRetentionControl.ORGANISATION, 7)
+    await agent.dispose()
+
+
+# -- the person's data
+
+
+async def test_the_export_includes_the_choice_and_the_deletion_removes_it() -> None:
+    agent = standalone_agent()
+    await agent.set_chat_retention(ChatRetentionChoice(auto_delete=True, max_age_days=14, max_sessions=20))
+    buffer = io.BytesIO()
+    await agent.export_my_data(buffer, MyDataOptions(scope=DataScope.ALL_APPS))
+    with zipfile.ZipFile(io.BytesIO(buffer.getvalue())) as archive:
+        assert json.loads(archive.read("preferences/retention.json")) == {"autoDelete": True, "maxAgeDays": 14, "maxSessions": 20}
+
+    await agent.delete_my_data(MyDataOptions(scope=DataScope.ALL_APPS))
+    state = agent.chat_retention
+    assert [state.auto_delete, state.max_age_days, state.max_sessions] == [True, 90, 50]
+    assert not file_exists(os.path.join(preferences_of(STANDALONE), "retention.json"))
+    await agent.dispose()

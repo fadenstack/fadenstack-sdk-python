@@ -2,16 +2,9 @@
 `test/machinePolicy.test.ts` (the section "reading"). .NET: `MachinePolicyTests.cs` and `PolicyFileTrustTests.cs` (what Load
 does with a file).
 
-Not yet ported: the section "enforced in the SDK" of the TypeScript file and the .NET tests that run an agent
-(`A_forbidden_standalone_is_refused_at_build`, `An_unreadable_policy_refuses_a_standalone_agent_at_build`,
-`An_endpoint_the_policy_does_not_list_is_refused_and_a_hosts_client_too`,
-`Plain_http_in_the_lan_forbidden_takes_the_opt_in_away`, `Plain_http_forbidden_also_forbids_a_key_to_this_computer`,
-`Mcp_and_skills_the_policy_forbids_are_off_whatever_the_person_set`,
-`With_a_server_the_policy_narrows_what_the_server_allows_and_never_widens`,
-`Built_in_skills_the_policy_forbids_are_off_and_the_policy_never_turns_them_on`, `Without_a_policy_nothing_changes`, and the
-TypeScript `the builder takes only a MachinePolicy`) need `AgentBuilder.use_machine_policy`, which is not ported. The tests of
-the `app` section are .NET's: TypeScript's policy has no such key (see the PARITY note in `machine_policy`).
-
+The section "enforced in the SDK" of the TypeScript file and the .NET tests that run an agent are in
+`test_machine_policy_agent.py`. The tests of the `app` section are .NET's: TypeScript's policy has no such key (see the PARITY
+note in `machine_policy`).
 Added for the port: the policy file's bytes as an administrator may write them (comments, trailing commas, a byte order mark,
 UTF-16), the file in use by another process, a file that is not IT's, and the strictness of the JSON.
 """
