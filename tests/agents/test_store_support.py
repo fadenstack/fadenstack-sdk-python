@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import binascii
 import json
-from datetime import UTC, datetime
+import os
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -15,8 +16,10 @@ from fadenstack.agents.store_support import (
     StoreName,
     StoreProblem,
     StoreProblemKind,
+    TimeText,
     deletes_agents,
     dotnet_json,
+    dotnet_time,
     failure_kind,
     lists_agents,
     open_json,
@@ -129,3 +132,26 @@ def test_times_are_read_as_every_sdk_writes_them(text: str, expected: datetime |
 def test_the_backtick_is_escaped_as_system_text_json_escapes_it() -> None:
     """Added for the port: checked against a session file the .NET SDK wrote (`JavaScriptEncoder.Default` escapes U+0060)."""
     assert dotnet_json("a" + chr(0x60) + "b") == '"a' + chr(92) + 'u0060b"'
+
+
+def test_a_time_is_written_as_system_text_json_writes_a_date_time_offset_with_its_plus_as_it_is() -> None:
+    """Added for the port: System.Text.Json formats a `DateTimeOffset` itself and never escapes its `+` (it does in a text);
+    checked against the .NET SDK's app records and approvals."""
+    moment = datetime(2026, 12, 6, 9, 0, 0, 123000, tzinfo=UTC)
+    assert dotnet_json(moment) == '"2026-12-06T09:00:00.123+00:00"'
+    assert dotnet_json({"at": datetime(2026, 12, 6, 9, 5, tzinfo=UTC), "text": "+"}) == (
+        '{"at":"2026-12-06T09:05:00+00:00","text":"' + chr(92) + 'u002B"}'
+    )
+    assert dotnet_json([datetime.min.replace(tzinfo=UTC)], indented=True) == os.linesep.join(
+        ["[", '  "0001-01-01T00:00:00+00:00"', "]"]
+    )  # the platform's line break, as .NET 8 writes it
+    assert (
+        dotnet_time(datetime(2026, 12, 6, 10, 0, 0, 500000, tzinfo=timezone(timedelta(hours=1)))) == "2026-12-06T09:00:00.5+00:00"
+    )
+
+
+def test_a_time_kept_as_text_is_written_as_it_is_and_any_other_text_is_escaped() -> None:
+    """Added for the port: a transcript's `timestamp` is .NET's `DateTimeOffset`, so its `+` stays as it is."""
+    assert dotnet_json(TimeText("2026-12-06T10:09:14.4446287+00:00")) == '"2026-12-06T10:09:14.4446287+00:00"'
+    assert dotnet_json(TimeText("2026-12-06T10:00:00.000Z")) == '"2026-12-06T10:00:00.000Z"'
+    assert dotnet_json(TimeText("<b>+")) == '"' + chr(92) + "u003Cb" + chr(92) + "u003E" + chr(92) + 'u002B"'

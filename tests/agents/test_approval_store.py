@@ -334,7 +334,7 @@ async def test_what_this_sdk_writes_is_the_shape_the_dotnet_sdk_reads(tmp_path: 
     )
     seal = base64.b64encode(hmac.new(key, text_for_seal.encode("utf-8"), hashlib.sha256).digest()).decode("ascii")
     assert text == (
-        '[{"tool":"read_page","tool_class":"read","approved_at":"2026-10-11T08:00:00.12\\u002B00:00","source":"host",'
+        '[{"tool":"read_page","tool_class":"read","approved_at":"2026-10-11T08:00:00.12+00:00","source":"host",'
         f'"seal":"{escaped(seal)}"}}]'
     )
     assert not (tmp_path / "docs.json.tmp").exists()

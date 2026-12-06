@@ -32,7 +32,7 @@ from typing import Final, cast
 
 from fadenstack.agents.log import AgentLog
 from fadenstack.agents.session_store import DEFAULT_RETENTION, SessionRetention, newest_first
-from fadenstack.agents.store_support import dotnet_json, failure_kind
+from fadenstack.agents.store_support import TimeText, dotnet_json, failure_kind
 from fadenstack.agents.transcript import SessionInfo, TranscriptEntry, new_id, session_info
 from fadenstack.client.logging import FadenstackLogger, write_log
 from fadenstack.client.storage import paths
@@ -220,7 +220,7 @@ def _entry_json(entry: TranscriptEntry) -> str:
     members: dict[str, object] = {"id": entry.id}
     if entry.parent_id is not None:
         members["parent_id"] = entry.parent_id
-    members["timestamp"] = entry.timestamp
+    members["timestamp"] = TimeText(entry.timestamp)  # .NET's is a DateTimeOffset: its `+` is written as it is
     members["type"] = entry.type
     if entry.turn_id is not None:
         members["turn_id"] = entry.turn_id

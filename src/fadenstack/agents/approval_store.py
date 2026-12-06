@@ -270,7 +270,7 @@ class FileApprovalStore:
             member: dict[str, object] = {
                 "tool": approval.tool,
                 "tool_class": str(approval.tool_class),
-                "approved_at": _json_time(approval.approved_at),
+                "approved_at": approval.approved_at,
             }
             if approval.source is not None:
                 member["source"] = approval.source
@@ -329,13 +329,6 @@ def _o_format(moment: datetime) -> str:
     """A time as .NET's `ToUniversalTime().ToString("O")` writes it: `2026-10-11T08:00:00.0000000+00:00`."""
     t = moment.astimezone(UTC) if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
     return f"{t.year:04d}-{t.month:02d}-{t.day:02d}T{t.hour:02d}:{t.minute:02d}:{t.second:02d}.{t.microsecond:06d}0+00:00"
-
-
-def _json_time(moment: datetime) -> str:
-    """A time as System.Text.Json writes a `DateTimeOffset`: the fraction without its trailing zeros, the offset as `+00:00`."""
-    t = moment.astimezone(UTC) if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    fraction = f".{t.microsecond:06d}".rstrip("0") if t.microsecond else ""
-    return f"{t.year:04d}-{t.month:02d}-{t.day:02d}T{t.hour:02d}:{t.minute:02d}:{t.second:02d}{fraction}+00:00"
 
 
 def _parse_time(text: str) -> tuple[datetime, str]:

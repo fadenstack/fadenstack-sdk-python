@@ -57,12 +57,16 @@ def fits(store: FileTokenStore) -> tuple[TokenStoreLock, LockManagerLike]:
     return store, store
 
 
+REFRESH_EXPIRES_AT = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
+"""Read once: two calls of `tokens()` either side of a second would otherwise differ."""
+
+
 def tokens() -> TokenSet:
     return TokenSet(
         access_token="SECRET-A",
         access_expires_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
         refresh_token="SECRET-R",
-        refresh_expires_at=datetime.now(UTC).replace(microsecond=0) + timedelta(days=1),
+        refresh_expires_at=REFRESH_EXPIRES_AT,
         device_id="d",
         agent_id="a-1",
         agent="docs",

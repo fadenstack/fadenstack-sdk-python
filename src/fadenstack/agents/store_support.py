@@ -18,6 +18,7 @@ from __future__ import annotations
 import binascii
 import json
 import math
+import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -34,8 +35,10 @@ __all__ = [
     "StoreProblem",
     "StoreProblemHandler",
     "StoreProblemKind",
+    "TimeText",
     "deletes_agents",
     "dotnet_json",
+    "dotnet_time",
     "failure_kind",
     "lists_agents",
     "open_json",
@@ -193,10 +196,35 @@ def _number(value: float) -> str:
     return repr(value).replace("e+", "E+").replace("e-", "E-")
 
 
-def dotnet_json(value: object) -> str:
-    """The value as compact JSON, the way System.Text.Json writes it with `FadenstackJson.Options` (see the module docstring).
-    Members keep their order; a `None` member is written (leave it out first, as `WhenWritingNull` does). Raises `TypeError`
-    for a value that is not JSON data."""
+class TimeText(str):
+    """A time kept as the text it was read in (a transcript entry's `timestamp`), which .NET holds as a `DateTimeOffset`:
+    `dotnet_json` writes it as System.Text.Json writes one, as it is, its `+` not escaped. Only a text of a time's characters
+    (digits, `-`, `:`, `.`, `T`, `Z`, `+`) is written so; any other is escaped as a text is."""
+
+    __slots__ = ()
+
+
+_TIME_TEXT: Final = re.compile("[0-9TZ:.+-]+")
+
+
+def dotnet_time(moment: datetime) -> str:
+    """A time as System.Text.Json writes a `DateTimeOffset` in UTC: `2026-12-06T09:00:00.123+00:00`, the fraction without its
+    trailing zeros (none for a whole second). A naive `datetime` counts as UTC."""
+    t = moment.astimezone(UTC) if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+    fraction = f".{t.microsecond:06d}".rstrip("0") if t.microsecond else ""
+    return f"{t.year:04d}-{t.month:02d}-{t.day:02d}T{t.hour:02d}:{t.minute:02d}:{t.second:02d}{fraction}+00:00"
+
+
+def dotnet_json(value: object, *, indented: bool = False) -> str:
+    """The value as compact JSON, the way System.Text.Json writes it with `FadenstackJson.Options` (see the module docstring);
+    with `indented`, as it writes it with `WriteIndented` (two spaces, `": "`, an empty list or object as `[]` or `{}`, the
+    platform's line break, as .NET 8 takes `Environment.NewLine`: CRLF on Windows, checked against its files). Members keep
+    their order; a `None` member is written (leave it out first, as `WhenWritingNull` does). A `datetime` is a `DateTimeOffset`
+    (`dotnet_time`), written as it is: System.Text.Json formats a time itself and never escapes its `+`, as it does in a text.
+    Raises `TypeError` for a value that is not JSON data."""
+    if indented:
+        layout = _indent(value, 0)  # a text never holds a raw line feed (it is escaped), so each one here is layout
+        return layout if os.linesep == "\n" else layout.replace("\n", os.linesep)
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -205,8 +233,12 @@ def dotnet_json(value: object) -> str:
         return str(value)
     if isinstance(value, float):
         return _number(value)
+    if isinstance(value, TimeText) and _TIME_TEXT.fullmatch(value) is not None:
+        return '"' + value + '"'
     if isinstance(value, str):
         return _quote(value)
+    if isinstance(value, datetime):
+        return '"' + dotnet_time(value) + '"'
     if isinstance(value, Mapping):
         members: list[str] = []
         for name, member in cast("Mapping[object, object]", value).items():
@@ -217,3 +249,25 @@ def dotnet_json(value: object) -> str:
     if isinstance(value, Sequence) and not isinstance(value, bytes | bytearray):
         return "[" + ",".join(dotnet_json(item) for item in cast("Sequence[object]", value)) + "]"
     raise TypeError(f"{type(value).__name__} is not JSON data.")
+
+
+def _indent(value: object, level: int) -> str:
+    """`dotnet_json(value, indented=True)`: the same texts, laid out as `WriteIndented` lays them out."""
+    if isinstance(value, Mapping):
+        items = cast("Mapping[object, object]", value)
+        if not items:
+            return "{}"
+        pad = "  " * (level + 1)
+        members: list[str] = []
+        for name, member in items.items():
+            if not isinstance(name, str):
+                raise TypeError("A JSON object's names are text.")
+            members.append(f"{pad}{_quote(name)}: {_indent(member, level + 1)}")
+        return "{\n" + ",\n".join(members) + "\n" + "  " * level + "}"
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        elements = cast("Sequence[object]", value)
+        if not elements:
+            return "[]"
+        pad = "  " * (level + 1)
+        return "[\n" + ",\n".join(pad + _indent(item, level + 1) for item in elements) + "\n" + "  " * level + "]"
+    return dotnet_json(value)

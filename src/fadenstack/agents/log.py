@@ -3,7 +3,7 @@ arguments or results, a token, a secret, or who the user is. TypeScript: `@faden
 `Fadenstack.Agents/Log.cs` (`Fadenstack.Agents.Log`).
 
 Event ids 2000-2099, the .NET SDK's. The templates are the TypeScript SDK's, byte for byte; the events only .NET has (those
-of the stores on a disk: 2004, 2005, 2050-2052) keep .NET's.
+of the stores on a disk: 2004-2008, 2015, 2050-2052, 2092-2094) keep .NET's.
 """
 
 from __future__ import annotations
@@ -67,6 +67,28 @@ class AgentLog:
         "The earlier sessions and approvals could not move into the user's own folder ({ErrorType}); they stay where they are",
     )
     """The .NET `Log.DataAdoptionFailed`: the kind of failure only, never a user or a path."""
+    DATA_EXPORTED: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2006,
+        "DataExported",
+        LogLevel.INFORMATION,
+        "The user's data on this device was exported: {Agents} agents, {Sessions} sessions, {Approvals} approvals, "
+        "{Unreadable} unreadable",
+    )
+    DATA_DELETED: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2007,
+        "DataDeleted",
+        LogLevel.INFORMATION,
+        "The user's data on this device was deleted: {Folders} folders removed",
+    )
+    DATA_DELETION_FAILED: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2008,
+        "DataDeletionFailed",
+        LogLevel.WARNING,
+        "The user's data on this device could not be deleted ({ErrorType})",
+    )
     PROFILE_REREAD_FAILED: Final = define_log(
         AGENT_LOG_CATEGORY,
         2009,
@@ -109,6 +131,15 @@ class AgentLog:
         "ToolsRefreshFailed",
         LogLevel.WARNING,
         "Agent {Agent} could not ask a changed tool source again ({ErrorType}); it keeps the tools it had",
+    )
+    DATA_LEFT_IN_HOST_STORES: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2015,
+        "DataLeftInHostStores",
+        LogLevel.WARNING,
+        "The user's data on this device was deleted, but not in the stores the host passed "
+        "(sessions {Sessions}, approvals {Approvals}): "
+        "the host deletes its part",
     )
     TOOL_NAME_RESERVED: Final = define_log(
         AGENT_LOG_CATEGORY,
@@ -314,6 +345,27 @@ class AgentLog:
         "StoppedEverything",
         LogLevel.INFORMATION,
         "Agent {Agent} stopped everything: {Turns} turns stopped, {Grants} grants ended, {NotTold} the server was not told about",
+    )
+    LOG_FILES_REMOVED: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2092,
+        "LogFilesRemoved",
+        LogLevel.INFORMATION,
+        "The user's log files on this device were removed: {Files} files",
+    )
+    LOG_FILES_LEFT: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2093,
+        "LogFilesLeft",
+        LogLevel.WARNING,
+        "{Files} log files could not be removed: another process holds them open, or the system refused",
+    )
+    PERSON_FOLDERS_LEFT: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2094,
+        "PersonFoldersLeft",
+        LogLevel.WARNING,
+        "{Folders} of the app's own person folders could not be removed: a file in them is in use",
     )
     AUDIT_NOT_WRITTEN: Final = define_log(
         AGENT_LOG_CATEGORY,
