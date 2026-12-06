@@ -5,10 +5,10 @@ module that offers the tool. TypeScript: `@fadenstack/agents` `webSearch.ts`. .N
 The device store follows the .NET SDK (PORTING.md section 1): `FileWebSearchStore` takes the place of TypeScript's
 `IndexedDbWebSearchStore` and is .NET's `WebSearchStore`. The provider and the SearXNG address are in
 `users/<user>/preferences/web-search.json` (`{"provider":"brave","searxng_url":"..."}`, no secret, exported with the person's
-data); the Brave key is in `users/<user>/keys/web-search-brave.key`, protected with the SDK's secret protector (DPAPI on Windows,
-the OS key store elsewhere) and never exported. Where nothing encrypts (`SecretProtector.encrypts` is false) the key is kept in
-memory for the run and never written. A Python app and a .NET app of one OS user share both files. OWASP ASVS 5.0 V13 (secrets),
-V14 (data at rest).
+data); the Brave key is in `users/<user>/keys/web-search-brave.key`, protected with the SDK's secret protector (DPAPI on Windows;
+on macOS and Linux the OS key store once the host turns it on, `use_os_key_store`) and never exported. Where nothing encrypts
+(`SecretProtector.encrypts` is false) the key is kept in memory for the run and never written. A Python app and a .NET app of one
+OS user share both files. OWASP ASVS 5.0 V13 (secrets), V14 (data at rest).
 
 PARITY: `WebSearchModule.name` is `"web_search"` as in TypeScript; .NET's module has no name (`Name` is null), so a profile's
 `required_client_modules` can name it in TypeScript and Python only.

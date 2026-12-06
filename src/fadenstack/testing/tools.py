@@ -15,7 +15,7 @@ __all__ = ["ToolServiceEntry", "tool_context", "tool_services"]
 T = TypeVar("T")
 
 ToolServiceEntry = tuple[ToolServiceKey[Any], object]
-"""A service for a hand-built call: its key and the service (`(PROVENANCE, PassThroughProvenance())`)."""
+"""A service for a hand-built call: its key and the service (`(PROVENANCE, my_provenance)`)."""
 
 
 class _Services:

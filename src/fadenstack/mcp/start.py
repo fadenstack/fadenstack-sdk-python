@@ -152,7 +152,10 @@ def command_line(arguments: Sequence[str]) -> str:
 def plan(program: str, arguments: Sequence[str], cmd: str) -> McpStartPlan:
     """The file and command line that start `program` on Windows: a `.cmd`/`.bat` goes through `cmd` with `/d /s /c`, after the
     check of every argument; anything else starts as itself with a quoted command line. Raises `McpStartRefusedError` for a
-    batch file with a character `cmd.exe` would read as a command. .NET: `McpStart.Plan`."""
+    batch file with a character `cmd.exe` would read as a command. .NET: `McpStart.Plan`.
+
+    Here the plan is the check and the choice of environment (`start_environment`): the `mcp` client starts the file itself
+    with its arguments as a list, and Windows runs a batch file through `cmd.exe /c` (see the module docstring)."""
     dot = program.rfind(".")
     extension = program[dot:] if dot > max(program.rfind("/"), program.rfind("\\")) else ""
     batch = extension.lower() in (".cmd", ".bat")

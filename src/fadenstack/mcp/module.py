@@ -307,9 +307,9 @@ class _Entry:
 
 
 class McpModule:
-    """Local MCP servers as tools of a Fadenstack agent, over HTTP only (see the module docstring). A `FadenstackModule` and a
-    `ChangingToolSource`; the SDK's own source: it brings `find_tool`. A server's tool under a reserved name is left out by
-    this module. TypeScript: `McpModule`."""
+    """Local MCP servers as tools of a Fadenstack agent, over HTTP and as programs this computer starts (see the module
+    docstring). A `FadenstackModule` and a `ChangingToolSource`; the SDK's own source: it brings `find_tool`. A server's tool
+    under a reserved name is left out by this module. TypeScript: `McpModule`."""
 
     fadenstack_core_tool_source: ClassVar[bool] = True
     """The SDK's own source: it brings `find_tool` (`CORE_TOOL_SOURCE`)."""
@@ -602,10 +602,10 @@ class McpModule:
 
     async def import_config(self, text: str) -> McpImportOutcome:
         """Imports a pasted configuration (`parse_mcp_config`) into the person's list: HTTP servers come in off and not
-        reviewed, ones that start a program are listed as not possible here, and a label the list already has is left as it
-        is. Where the list is the file the .NET apps share, each server's label is made to fit it (lower case, hyphens, at
-        most 32 characters, a free one: `SharedListLabels`), as .NET's import does. A server the store refuses is listed in
-        `skipped` with the reason, and the rest still come in. TypeScript: `importConfig`.
+        reviewed, so do ones that start a program (as .NET's import; TypeScript lists them as not possible), and a label the
+        list already has is left as it is. Where the list is the file the .NET apps share, each server's label is made to fit
+        it (lower case, hyphens, at most 32 characters, a free one: `SharedListLabels`), as .NET's import does. A server the
+        store refuses is listed in `skipped` with the reason, and the rest still come in. TypeScript: `importConfig`.
 
         PARITY: TypeScript (and a store in memory) keeps a label as it is written."""
         store = self._need()
