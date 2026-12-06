@@ -39,12 +39,10 @@ def typescript_exports(index: Path, seen: set[Path] | None = None) -> set[str]:
     text = _strip_comments(index.read_text(encoding="utf-8"))
     names: set[str] = set()
     for body, _source in _EXPORT_LIST.findall(text):
-        for item in body.split(","):
-            item = item.strip()
-            if not item:
-                continue
-            item = re.sub(r"^type\s+", "", item)
-            names.add(item.split(" as ")[-1].strip())
+        for raw in body.split(","):
+            item = re.sub(r"^type\s+", "", raw.strip())
+            if item:
+                names.add(item.split(" as ")[-1].strip())
     for source in _EXPORT_STAR.findall(text):
         if source.startswith("."):
             target = (index.parent / source).with_suffix(".ts")
@@ -57,7 +55,7 @@ def typescript_exports(index: Path, seen: set[Path] | None = None) -> set[str]:
 
 def snake(name: str) -> str:
     """`retryAfterMs` -> `retry_after_ms`; `SSE_GATEWAY_LIMITS` stays; `parseJSON` -> `parse_json`."""
-    if name.isupper() or "_" in name and name.upper() == name:
+    if name.isupper() or ("_" in name and name.upper() == name):
         return name
     step = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
     step = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", step)
@@ -111,15 +109,17 @@ def compare(index: Path, module: str, renames: dict[str, dict[str, str]]) -> tup
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").strip().partition("\n")[0])
     parser.add_argument("index", type=Path, help="the TypeScript package's src/index.ts")
     parser.add_argument("module", help="the Python package, e.g. fadenstack.client")
     parser.add_argument("--renames", type=Path, default=HERE / "renames.toml")
     parser.add_argument("--show-extras", action="store_true", help="also list Python names TypeScript has no export for")
     args = parser.parse_args(argv)
     missing, not_yet, extras, matched = compare(args.index, args.module, load_renames(args.renames))
-    print(f"{args.module}: {matched} TypeScript names matched, {len(missing)} missing, {len(not_yet)} not yet, "
-          f"{len(extras)} Python-only")
+    print(
+        f"{args.module}: {matched} TypeScript names matched, {len(missing)} missing, {len(not_yet)} not yet, "
+        f"{len(extras)} Python-only"
+    )
     for name in missing:
         print(f"  missing: {name}")
     for name in not_yet:
