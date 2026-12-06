@@ -1,0 +1,7 @@
+# gitleaks: findings checked by hand and ignored by fingerprint (commit:file:rule:line).
+# Placeholder values in unit tests, not credentials: a header value the MCP server store must not keep readable
+# ("key-0123456789-abcdef"), a search key that must not be sent on after a redirect ("BSA-s3cret-key-0123456789"), and
+# a key file's content that a data export must leave out ("s3cret-signing-key").
+6f8ca6db4b97f22c4d47adf163528ffcc5257574:tests/mcp/test_store.py:generic-api-key:154
+fe613f48e64f8188b62d73fb02238c176bac7782:tests/agents/test_web_search.py:generic-api-key:61
+4df7748db5bfa52158b6ed558fff48ba91ac52bd:tests/agents/test_data_rights.py:generic-api-key:124
