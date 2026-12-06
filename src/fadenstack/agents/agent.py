@@ -1549,7 +1549,7 @@ class FadenstackAgent:
     def _recorded_display_names(self, name: str | None = None) -> AppDisplayNames | None:
         """The names "Remove my data" shows for this app here and in other apps: the app's own (`app_display_names`), else the
         agent's name from its profile in every language, so a panel never names an app by its raw id when the agent has a name
-        (the App Session's Office pane, 22 Nov). None when neither has one; the id is the last fallback. .NET:
+        (the Office pane, 22 Nov). None when neither has one; the id is the last fallback. .NET:
         `RecordedDisplayNames`."""
         own = self.app_display_names
         if own:
