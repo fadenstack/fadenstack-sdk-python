@@ -16,7 +16,6 @@ import sys
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
@@ -85,7 +84,9 @@ def test_the_current_process_is_this_one_and_is_alive() -> None:
     assert source.current.session_id == source.current_session_id
     assert source.by_id(os.getpid()) is not None
     assert is_alive(source, os.getpid(), source.current.start_ticks) is True
-    assert is_alive(source, os.getpid(), source.current.start_ticks + 1) is False
+    # A second past what counts as the same start: on Linux each reading of a start time moves with the boot time it is counted
+    # from, so one tick past the tolerance can be within it again.
+    assert is_alive(source, os.getpid(), source.current.start_ticks + START_TICKS_TOLERANCE + 10_000_000) is False
 
 
 def test_the_start_of_this_process_is_a_moment_in_the_past() -> None:
@@ -120,7 +121,9 @@ def test_a_running_process_is_found_by_id_and_by_name_and_is_gone_when_it_ends(s
     assert found.id == sleeper.pid
     assert found.start_ticks >= source.current.start_ticks
     assert found.session_id == source.current_session_id
-    assert sleeper.pid in [p.id for p in source.by_name(Path(sys.executable).stem)]
+    # The name the system gives the process: macOS names it after the file that runs, which for a framework build of Python is
+    # `Python`, not the `python` link that started it (.NET's `GetProcessesByName` reads the same name).
+    assert sleeper.pid in [p.id for p in source.by_name(found.name)]
     ticks = found.start_ticks
     assert is_alive(source, sleeper.pid, ticks) is True
 
@@ -131,7 +134,9 @@ def test_a_running_process_is_found_by_id_and_by_name_and_is_gone_when_it_ends(s
 
 
 def test_by_name_gives_the_oldest_first(sleeper: subprocess.Popen[bytes]) -> None:
-    named = SystemProcessSource.instance().by_name(Path(sys.executable).stem)
+    found = SystemProcessSource.instance().by_id(sleeper.pid)
+    assert found is not None
+    named = SystemProcessSource.instance().by_name(found.name)
 
     assert [p.start_ticks for p in named] == sorted(p.start_ticks for p in named)
     assert sleeper.pid in [p.id for p in named]

@@ -64,6 +64,7 @@ from fadenstack.testing import FakeAgent, FakeGateway, FakeReply, OpenAiFake
 from ..client.signed_in import signed_in
 from .grant_helpers import isolated_root  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from .helpers import PAGE_CONTRACT, Pages, setup
+from .my_data_support import PROTECTOR
 
 DEFINITION: dict[str, Any] = {
     "slug": "docs-assistant",
@@ -465,10 +466,14 @@ class TestTheDataGuard:
         def model(_request: Any) -> FakeReply:
             return FakeReply(text="Hi.")
 
+        # A transcript goes to disk only encrypted (`_settle_stores`): a Linux or macOS runner without a key store would keep
+        # every chat in memory, so each agent here gets a protector that encrypts.
         # An older SDK's chats, in the shared folders (a gateway that names no user).
         old = FakeGateway(model=model, agents=[FakeAgent(slug="docs", contract=list(PAGE_CONTRACT))])
         client = await signed_in(old, "docs")
-        older = FadenstackAgent.create_builder().use_client(client).add_tools(Pages().read).build()
+        older = (
+            FadenstackAgent.create_builder().use_client(client).use_secret_protector(PROTECTOR).add_tools(Pages().read).build()
+        )
         await (await older.start_session(ToolMode.ASK)).send("old chat")
         await older.dispose()
         before = folders(tmp_path / "data")
@@ -481,6 +486,7 @@ class TestTheDataGuard:
                 FadenstackAgent.create_builder()
                 .use_endpoint(ModelEndpoint(base_url=LOCAL, model="m", transport=fake.transport))
                 .use_local_profile(definition_of(DEFINITION))
+                .use_secret_protector(PROTECTOR)
                 .build()
             )
 
@@ -498,7 +504,9 @@ class TestTheDataGuard:
         # the first named user adopts what an older SDK kept in the shared folders (the .NET behaviour, `adopt_user_data`).
         named = FakeGateway(model=model, principal=True, agents=[FakeAgent(slug="docs", contract=list(PAGE_CONTRACT))])
         governed = await signed_in(named, "docs")
-        anna = FadenstackAgent.create_builder().use_client(governed).add_tools(Pages().read).build()
+        anna = (
+            FadenstackAgent.create_builder().use_client(governed).use_secret_protector(PROTECTOR).add_tools(Pages().read).build()
+        )
         await anna.start()
         assert [info.title for info in await anna.list_sessions()] == ["old chat"]
         await anna.dispose()

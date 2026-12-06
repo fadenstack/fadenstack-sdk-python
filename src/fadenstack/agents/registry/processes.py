@@ -334,7 +334,7 @@ else:
 
 # ---- Linux -----------------------------------------------------------------------------------------------------------------
 
-if sys.platform != "win32":
+if sys.platform != "win32" and sys.platform != "darwin":
 
     def _linux_stat(process_id: int) -> tuple[str, list[str]] | None:
         """The command name and the fields after it of `/proc/<id>/stat`; None when there is no such process."""

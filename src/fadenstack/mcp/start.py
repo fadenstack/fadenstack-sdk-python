@@ -17,7 +17,16 @@ the program with its MCP client's stdio transport (and, on Windows, with `McpPro
 - the standard error of the program goes to the null device: .NET drains it and keeps nothing ("it could hold secrets"), so no
   size limit is needed;
 - stopping closes the program's input, waits two seconds for it to end by itself, then ends the whole process tree (a Job Object
-  on Windows, the process group elsewhere), and every wait is bounded, also when the task that waits is cancelled.
+  on Windows, the process group elsewhere), and every wait is bounded, also when the task that waits is cancelled. On Linux and
+  macOS the `mcp` client ends the group only when the program does not end by itself; what is still in the group after the
+  program ended (a process it started and left running) is ended here the same way: SIGTERM, then SIGKILL after two seconds. A
+  process that left the group on purpose (a daemon) is not in it.
+
+The group's id is the process id of the program, which the `mcp` client does not hand out: its start function
+(`mcp.client.stdio._create_platform_compatible_process`, a private name) is wrapped once, and the wrapper notes the process for
+the `connect` that runs it (a context variable, so other users of the client are not affected). With an `mcp` that has no such
+function, nothing is wrapped and the client's own stop is all there is; the tests of the process tree then fail on Linux and
+macOS.
 
 PARITY: a variable the entry removes (a None value) comes back when it is on the `mcp` client's own short default list
 (`get_default_environment() | env` is built inside `stdio_client`, and its list cannot be changed without private names),
@@ -37,19 +46,23 @@ refused for a batch file, and is not a white space for a program otherwise)."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import os
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
+import anyio
+import mcp.client.stdio as mcp_stdio
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from fadenstack.mcp.errors import McpError
 from fadenstack.mcp.program_pin import IS_WINDOWS
 
 if TYPE_CHECKING:
+    from anyio.abc import Process
     from mcp.client._transport import TransportStreams
 
 __all__ = [
@@ -235,10 +248,62 @@ class McpStdioLaunch:
         parameters = StdioServerParameters(
             command=self.program, args=list(self.arguments), env=dict(self.environment), cwd=self.working_directory
         )
-        with contextlib.ExitStack() as stack:
-            sink = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))  # noqa: ASYNC230 - the null device, no wait
-            async with stdio_client(parameters, errlog=sink) as streams:
-                yield streams
+        started: list[Process] = []
+        async with contextlib.AsyncExitStack() as stack:
+            # The null device, no wait; the stack closes it.
+            sink = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))  # noqa: ASYNC230, SIM115
+            if _NOTES_STARTS:
+                stack.push_async_callback(_end_groups, started)  # after the client's own stop
+            token = _STARTED.set(started)
+            try:
+                streams = await stack.enter_async_context(stdio_client(parameters, errlog=sink))
+            finally:
+                _STARTED.reset(token)
+            yield streams
+
+
+_STARTED: Final[contextvars.ContextVar[list[Process] | None]] = contextvars.ContextVar("fadenstack_mcp_started", default=None)
+"""The processes the `mcp` client starts for the `connect` that is running (Linux and macOS)."""
+
+_START_FUNCTION: Final = "_create_platform_compatible_process"
+_WRAPPED: Final = "_fadenstack_notes_starts"
+
+
+def _note_starts() -> bool:
+    """Wraps the `mcp` client's start function once, so that `connect` learns the process (and so the process group) it started.
+    False on Windows (the client's Job Object ends the tree) and with an `mcp` that has no such function."""
+    if IS_WINDOWS:
+        return False
+    original: Any = getattr(mcp_stdio, _START_FUNCTION, None)
+    if original is None:
+        return False
+    if getattr(original, _WRAPPED, False):
+        return True
+
+    async def noting(*args: Any, **kwargs: Any) -> Any:
+        process = await original(*args, **kwargs)
+        started = _STARTED.get()
+        if started is not None:
+            started.append(process)
+        return process
+
+    setattr(noting, _WRAPPED, True)
+    setattr(mcp_stdio, _START_FUNCTION, noting)
+    return True
+
+
+_NOTES_STARTS: Final = _note_starts()
+
+
+async def _end_groups(started: list[Process]) -> None:
+    """Ends what is left in the process group of each program `connect` started, as the `mcp` client ends a program that does
+    not end (`terminate_posix_process_tree`: SIGTERM, then SIGKILL after two seconds). Returns at once when the group is gone.
+    Shielded: it runs also when the task that leaves `connect` is cancelled."""
+    from mcp.os.posix.utilities import terminate_posix_process_tree  # noqa: PLC0415 - Linux and macOS only
+
+    with anyio.CancelScope(shield=True):
+        for process in started:
+            await terminate_posix_process_tree(process, 2.0)
 
 
 def open_stdio(

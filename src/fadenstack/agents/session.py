@@ -311,7 +311,7 @@ def _js_round(value: float) -> int:
 def _iso_now() -> str:
     """TypeScript: `new Date().toISOString()`."""
     now = datetime.now(UTC)
-    return f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03d}Z"
+    return f"{now.year:04d}-{now:%m-%dT%H:%M:%S}.{now.microsecond // 1000:03d}Z"
 
 
 def _milliseconds(value: float) -> timedelta:

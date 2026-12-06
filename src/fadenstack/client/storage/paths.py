@@ -97,6 +97,8 @@ def _real_folder(which: SpecialFolder) -> str:
 
 
 def _known_folder(folder_id: str) -> str:
+    if sys.platform != "win32":  # read by the type checker, too: the rest is Windows only
+        raise OSError("Windows only")
     import ctypes  # noqa: PLC0415
     from ctypes import wintypes  # noqa: PLC0415
     from uuid import UUID  # noqa: PLC0415

@@ -181,6 +181,8 @@ def _try_lock(path: str) -> Callable[[], None] | None:
 
 
 def _try_lock_windows(path: str) -> Callable[[], None] | None:
+    if sys.platform != "win32":  # read by the type checker, too: the rest is Windows only
+        raise OSError("Windows only")
     import msvcrt  # noqa: PLC0415
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

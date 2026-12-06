@@ -5,8 +5,9 @@ the test (`sys.executable`), so no program of the person's computer (npx, uvx) i
 The script is `mcp`'s own `MCPServer` on standard input and output with the tools `add`, `now`, `show_env` (the value of the
 variable it is given; for the test of the environment), `show_cwd`, `die` (the process ends at once) and `spawn_child` (starts a
 grandchild that sleeps, and writes its pid, for the test of the process tree). When the environment names `FAKE_PID_FILE` the pid
-of the server is written there; `FAKE_TOOLS` is a comma-separated list of the names of the tools to bring instead of the default
-ones (each answers its name); `FAKE_STARTED_FILE` is created at the start (a marker that the program ran).
+of the server is written there, and `FAKE_SLOW_START` (seconds) holds the answer to the handshake back that long after it;
+`FAKE_TOOLS` is a comma-separated list of the names of the tools to bring instead of the default ones (each answers its name);
+`FAKE_STARTED_FILE` is created at the start (a marker that the program ran).
 """
 
 from __future__ import annotations
@@ -37,6 +38,11 @@ if starts:
 pid_file = os.environ.get("FAKE_PID_FILE")
 if pid_file:
     Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+slow = os.environ.get("FAKE_SLOW_START")
+if slow:
+    import time
+
+    time.sleep(float(slow))
 server = MCPServer("fake")
 names = [n for n in os.environ.get("FAKE_TOOLS", "").split(",") if n]
 if names:

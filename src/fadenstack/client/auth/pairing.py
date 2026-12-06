@@ -117,7 +117,7 @@ _COLLECTED: WeakKeyDictionary[PairingStart, set[str]] = WeakKeyDictionary()
 def _iso(moment: datetime) -> str:
     """`Date.toISOString()`: UTC, milliseconds, a `Z`."""
     utc = moment.astimezone(UTC)
-    return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
+    return f"{utc.year:04d}-{utc:%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False, weakref_slot=True)

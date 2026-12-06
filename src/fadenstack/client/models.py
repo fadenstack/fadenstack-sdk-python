@@ -688,7 +688,7 @@ refuses any other field."""
 def _iso(moment: datetime) -> str:
     """JavaScript's `toISOString`: UTC, milliseconds, `Z`."""
     utc = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
-    return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
+    return f"{utc.year:04d}-{utc:%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
 
 
 def _milliseconds(duration: timedelta) -> int:

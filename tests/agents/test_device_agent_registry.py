@@ -28,7 +28,7 @@ from fadenstack.agents.registry import (
     AgentStatus,
     DeviceAgentRegistry,
 )
-from fadenstack.agents.registry.processes import ticks_of
+from fadenstack.agents.registry.processes import START_TICKS_TOLERANCE, ticks_of
 from fadenstack.client.storage import paths
 
 from .fake_processes import FakeProcesses
@@ -149,7 +149,8 @@ def test_an_entry_whose_process_has_ended_is_ignored_and_removed(folder: Path, p
 def test_an_entry_of_a_restarted_process_is_ignored_and_removed(folder: Path, processes: FakeProcesses, clock: Clock) -> None:
     processes.add("word", START, 200)
     registry = _registry(folder, processes, clock)
-    _write_entry(folder / "old-200.json", agent="old", process_id=200, ticks=ticks_of(START) - 1, moment=START)
+    earlier = ticks_of(START) - START_TICKS_TOLERANCE - 1  # beyond what counts as the same start (a second on Linux)
+    _write_entry(folder / "old-200.json", agent="old", process_id=200, ticks=earlier, moment=START)
 
     assert registry.list() == []
     assert not (folder / "old-200.json").exists()

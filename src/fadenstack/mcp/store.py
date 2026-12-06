@@ -351,6 +351,8 @@ class _ExclusiveFile:
         return True
 
     def _acquire_windows(self) -> bool:
+        if sys.platform != "win32":  # read by the type checker, too: the rest is Windows only
+            raise OSError("Windows only")
         import ctypes  # noqa: PLC0415
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -380,7 +382,7 @@ class _ExclusiveFile:
             with contextlib.suppress(OSError):
                 os.close(self._descriptor)  # closing releases the flock
             self._descriptor = None
-        if self._handle is not None:
+        if sys.platform == "win32" and self._handle is not None:
             import ctypes  # noqa: PLC0415
 
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

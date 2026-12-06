@@ -190,6 +190,7 @@ async def test_a_session_file_another_process_cannot_be_read_reads_as_empty_and_
 
 @pytest.mark.skipif(sys.platform != "win32", reason="a file opened with no sharing is a Windows (and .NET FileShare.None) thing")
 async def test_a_file_opened_with_no_sharing_reads_as_empty_and_is_read_again_when_it_is_free(tmp_path: Path) -> None:
+    assert sys.platform == "win32"  # for the type checker: the test is skipped elsewhere
     import ctypes  # noqa: PLC0415
     import msvcrt  # noqa: PLC0415
 

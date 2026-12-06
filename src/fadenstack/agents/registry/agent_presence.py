@@ -109,7 +109,7 @@ def _instant(moment: datetime) -> str:
     """A UTC time as System.Text.Json writes a `DateTime`: seconds, then the fraction in as many digits as it needs (up to seven),
     then `Z`."""
     utc = moment.astimezone(UTC) if moment.tzinfo is not None else moment
-    text = utc.strftime("%Y-%m-%dT%H:%M:%S")
+    text = f"{utc.year:04d}-{utc:%m-%dT%H:%M:%S}"  # glibc's %Y leaves year 1 (DateTime.MinValue) unpadded
     fraction = f"{utc.microsecond * 10:07d}".rstrip("0")
     return f"{text}.{fraction}Z" if fraction else f"{text}Z"
 

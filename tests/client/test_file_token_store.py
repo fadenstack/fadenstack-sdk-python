@@ -620,6 +620,7 @@ def _run(script: Path, *arguments: str) -> str:
 
 
 def _dotnet(script: Path, mode: str, folder: Path, payload: dict[str, object], work: Path, *, file: Path | None = None) -> str:
+    assert sys.platform == "win32"  # for the type checker: the tests that call this are skipped elsewhere
     assert _ASSEMBLY is not None
     dll, deps = _ASSEMBLY
     work.mkdir(exist_ok=True)

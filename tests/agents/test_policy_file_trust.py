@@ -12,6 +12,7 @@ Added for the port: `sid_text` (the SID bytes of an ACE as text), a NULL DACL, a
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -161,6 +162,11 @@ def test_off_windows_the_check_is_not_there_and_load_reads_the_file(tmp_path: Pa
 def test_on_windows_a_policy_file_a_user_wrote_is_not_its(tmp_path: Path) -> None:
     file = tmp_path / "policy.json"
     file.write_text('{ "server": "https://evil.example" }', encoding="utf-8")
+    # Every user may change it. Without this grant the file can be IT's after all: run as an elevated administrator (a CI
+    # runner), the test writes files the Administrators own, and from Python 3.13 pytest's folders (mode 0o700) give only
+    # SYSTEM, the Administrators and the owner access.
+    icacls = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "icacls.exe")
+    subprocess.run([icacls, str(file), "/grant", "*S-1-5-32-545:(W)"], check=True, capture_output=True)  # noqa: S603
 
     why = policy_file_trust.check(file, tmp_path.parent)
     loaded = MachinePolicy.load_reporting(file)  # the SDK's own check

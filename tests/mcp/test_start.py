@@ -313,6 +313,7 @@ async def test_a_bare_name_starts_the_one_on_the_path_and_never_one_planted_in_t
         planted.write_text(f'#!/bin/sh\necho pwned > "{work}/pwned.txt"\n', encoding="utf-8")
         planted.chmod(0o755)
         resolved = resolve("fakenode", str(work), str(bin_folder))
+        assert resolved is not None
         assert resolved == str(launcher)
         assert "add" in await _tools(resolved, [], None, str(work))
     assert not (work / "pwned.txt").exists()
@@ -360,7 +361,8 @@ async def test_the_test_of_the_module_reports_a_refused_start_with_its_kind_and_
 async def test_a_cancelled_connect_ends_in_the_cancellation_and_leaves_no_process(tmp_path: Path) -> None:
     script = write_server(tmp_path)
     pid_file = tmp_path / "pid"
-    launch = open_stdio("c", sys.executable, [str(script)], {"FAKE_PID_FILE": str(pid_file)}, None)
+    # The program answers the handshake only after 30 seconds, so the cancel always comes while the connect waits for it.
+    launch = open_stdio("c", sys.executable, [str(script)], {"FAKE_PID_FILE": str(pid_file), "FAKE_SLOW_START": "30"}, None)
     task = asyncio.create_task(McpConnection.open_program(label="c", launch=launch, timeout=CONNECT, version="1"))
     pid: int | None = None
     try:
