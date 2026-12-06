@@ -187,8 +187,9 @@ class SecretPairDraft:
     """A header's name and value while the person edits them."""
 
     name: str
-    value: str
-    """The new value. Empty with `is_kept`: the saved value stays."""
+    value: str = field(repr=False)
+    """The new value. Empty with `is_kept`: the saved value stays. Not in `repr`: it is a secret (a token), and a log line or a
+    traceback must never print it (.NET: `McpSecretPair.ToString` writes `name=***`)."""
     is_kept: bool
     """The value is the one saved earlier, which the page never sees (it shows dots). TypeScript: `isKept`."""
 
@@ -278,7 +279,7 @@ class ImportSkipReason(StrEnum):
     """Why a server of a pasted configuration is not offered."""
 
     PROGRAM = "program"
-    """It starts a program, which a browser cannot do."""
+    """It starts a program (TypeScript: "which a browser cannot do")."""
     SSE = "sse"
     """It uses the old SSE transport."""
     NETWORK_SERVER = "networkServer"

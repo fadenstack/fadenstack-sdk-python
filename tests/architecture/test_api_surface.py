@@ -19,7 +19,13 @@ import api_surface  # noqa: E402  (a script of this repository, not a package)
 
 @pytest.mark.parametrize(
     ("package", "module"),
-    [("client", "fadenstack.client"), ("agents", "fadenstack.agents"), ("testing", "fadenstack.testing")],
+    [
+        ("client", "fadenstack.client"),
+        ("agents", "fadenstack.agents"),
+        ("testing", "fadenstack.testing"),
+        ("skills", "fadenstack.skills"),
+        ("mcp", "fadenstack.mcp"),
+    ],
 )
 def test_every_typescript_name_has_its_python_name(package: str, module: str) -> None:
     index = TYPESCRIPT / package / "src" / "index.ts"

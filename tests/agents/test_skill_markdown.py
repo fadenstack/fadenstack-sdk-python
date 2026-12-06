@@ -5,9 +5,9 @@ TypeScript tests call these functions directly (the other groups of that file te
 Adaptations: `workshopRig.ts`'s `doc()` and `fields()` are the helpers below; the lengths count code points (PORTING.md
 section 4); a lone UTF-16 half is a lone surrogate here.
 
-Not yet ported (these need the skills module's workshop, `workshop.check` and `workshop.parseExtension`, which is not ported yet):
-- every case of the group "the validator" (one test per rule), and the read half of "survive writing and reading,
-  awkward text included" and of "come back as an error when they do not read, and an unknown field as a warning".
+The group "the validator" and the read halves of the two `faden.yaml fields` cases are in
+`tests/skills/test_skill_validator.py` (they need the skills module's workshop). The read halves are repeated here, over a
+workshop with no store, so that each file holds a whole TypeScript case.
 
 Added for the port (from the marker below): every exported function directly, each refusal and branch of the reader, round
 trips of several documents, the quoting rules of `yaml_scalar`, the order the metadata is written in, and the

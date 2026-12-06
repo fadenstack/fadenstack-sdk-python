@@ -196,3 +196,59 @@ reason = "an options object is the keyword-only parameters of define_tool (PORTI
 [rename.ToolContextOptions]
 python = "-"
 reason = "an options object is the keyword-only parameters of tool_context (PORTING.md section 3)"
+
+# -- skills --
+
+[rename.IndexedDbSkillStore]
+python = "FolderSkillStore"
+reason = "a device has no IndexedDB: the person's skills are the .NET folder store, users/<user>/skills/<name>/SKILL.md"
+
+[rename.IndexedDbSkillSwitches]
+python = "FileSkillSwitches"
+reason = "a device has no IndexedDB: the switches are the .NET file, users/<user>/preferences/skills.json"
+
+[rename.IndexedDbSkillStoreOptions]
+python = "-"
+reason = "an options object is keyword-only parameters of FolderSkillStore (PORTING.md section 3); there is no IndexedDB factory"
+
+[rename.IndexedDbSkillSwitchesOptions]
+python = "-"
+reason = "an options object is keyword-only parameters of FileSkillSwitches.for_user (PORTING.md section 3); there is no IndexedDB factory"
+
+[rename.SkillsOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of SkillsModule and skills_module (PORTING.md section 3)"
+
+[rename.SkillWorkshopOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of StoreSkillWorkshop (PORTING.md section 3)"
+
+# -- mcp --
+
+[rename.IndexedDbMcpServerStore]
+python = "FileMcpServerStore"
+reason = "a device has no IndexedDB: the person's servers are the .NET file, users/<user>/mcp/servers.dat (UserMcpServerStore follows the person)"
+
+[rename.IndexedDbMcpServerStoreOptions]
+python = "-"
+reason = "an options object is keyword-only parameters of FileMcpServerStore and open_mcp_server_store (PORTING.md section 3); there is no IndexedDB factory"
+
+[rename.MCP_STORE_CHANNEL]
+python = "-"
+reason = "a BroadcastChannel tells the other contexts of a browser origin; the apps of a device share the file and its lock (servers.dat.lock)"
+
+[rename.McpOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of McpModule and mcp_module (PORTING.md section 3)"
+
+[rename.McpToolsCatalogOptions]
+python = "-"
+reason = "an options object is the keyword-only parameter of McpToolsCatalog (PORTING.md section 3)"
+
+[rename.DEFAULT_CALL_TIMEOUT_S]
+python = "DEFAULT_CALL_TIMEOUT"
+reason = "a duration is a timedelta named without the unit (PORTING.md section 3)"
+
+[rename.MAX_CALL_TIMEOUT_S]
+python = "MAX_CALL_TIMEOUT"
+reason = "a duration is a timedelta named without the unit (PORTING.md section 3)"

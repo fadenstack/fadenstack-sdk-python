@@ -1,0 +1,1 @@
+Copied from the Office agent's slide-design skill (its real skill): SKILL.md byte for byte, faden.yaml with a leading comment.
