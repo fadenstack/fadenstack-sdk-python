@@ -56,14 +56,17 @@ PyPI can trust a workflow before the project exists, so the first version needs 
 publisher. These steps are for the maintainers.
 
 1. Your PyPI account has two-factor authentication and may create the `fadenstack-sdk` project.
-2. In this repository's **Settings**, **Environments**, create `pypi`, allow only tags `v*` to deploy to it, and add the
-   maintainers as required reviewers: that is the explicit go for each publish.
-3. On pypi.org, under **Your account**, **Publishing**, add a pending publisher for `fadenstack-sdk` with this repository
-   (`fadenstack/fadenstack-sdk-python`), the workflow `release.yml` and the environment `pypi`. After the first release the
-   project takes the same setting under **Manage**, **Publishing**.
-4. Make the repository public. The supply chain signs keyless, which writes the repository's address to a public log, and its
-   shared workflow refuses keyless signing in a private repository; GitHub's attestations also need a public one. Do it
-   before the first tag, not after.
+2. Make the repository public. The supply chain signs keyless, which writes the repository's address to a public log, and its
+   shared workflow refuses keyless signing in a private repository; GitHub's attestations also need a public one, and so do
+   an environment's required reviewers, unless the organization is on GitHub Enterprise. Do it before the first tag, not
+   after.
+3. In this repository's **Settings**, **Environments**, create `pypi`, allow only tags `v*` to deploy to it, and add the
+   maintainers as required reviewers: that is the explicit go for each publish. Leave **Prevent self-review** off when the
+   person who pushes the tag is the one who gives the go.
+4. On pypi.org, under **Your account**, **Publishing**, add a pending publisher for `fadenstack-sdk` with this repository
+   (`fadenstack/fadenstack-sdk-python`), the workflow `release.yml` and the environment `pypi`. A pending publisher does not
+   reserve the name, so publish the first version soon after. After the first release the project takes the same setting
+   under **Manage**, **Publishing**.
 5. Build and test from a clean checkout of the commit you mean to tag:
 
     ```bash
