@@ -67,6 +67,7 @@ def test_every_agent_event_has_its_id_name_and_level_from_the_dotnet_sdk() -> No
         (2085, "AuditNotWritten", "warning"),
         (2086, "AuditNotPruned", "warning"),
         (2087, "AuditInMemory", "warning"),
+        (2040, "TranscriptsNotKept", "warning"),
     ]
 
 

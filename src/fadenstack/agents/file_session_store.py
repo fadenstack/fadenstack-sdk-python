@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import re
@@ -32,7 +33,15 @@ from typing import Final, cast
 
 from fadenstack.agents.log import AgentLog
 from fadenstack.agents.session_store import DEFAULT_RETENTION, SessionRetention, newest_first
-from fadenstack.agents.store_support import TimeText, dotnet_json, failure_kind
+from fadenstack.agents.store_support import (
+    StoreName,
+    StoreProblem,
+    StoreProblemHandler,
+    StoreProblemKind,
+    TimeText,
+    dotnet_json,
+    failure_kind,
+)
 from fadenstack.agents.transcript import SessionInfo, TranscriptEntry, new_id, session_info
 from fadenstack.client.logging import FadenstackLogger, write_log
 from fadenstack.client.storage import paths
@@ -69,12 +78,14 @@ class FileSessionStore:
         logger: FadenstackLogger | None = None,
         *,
         retention_source: Callable[[], SessionRetention | None] | None = None,
+        on_problem: StoreProblemHandler | None = None,
     ) -> None:
         """`directory`: the folder; the data root's `sessions` by default. `protector`: how each line is protected;
         `default_protector()` by default. `retention`: how many chats, and how old, are kept (default 50, 90 days).
         `retention_source`: instead of a fixed `retention`, limits read each time they are needed, None meaning no automatic
         deletion (the person turned it off); .NET's internal constructor. `logger`: where lines and files that cannot be read
-        are logged (counts and kinds only); nowhere if not given. Creates the folder."""
+        are logged (counts and kinds only); nowhere if not given. `on_problem`: told of the same (the store and the kind, never a
+        record), as TypeScript's `onProblem` is; .NET's store only logs. Creates the folder."""
         self._root = os.fspath(directory) if directory is not None else paths.data("sessions")
         os.makedirs(self._root, exist_ok=True)
         self._protector = protector if protector is not None else default_protector()
@@ -83,6 +94,7 @@ class FileSessionStore:
             retention_source if retention_source is not None else (lambda: fixed)
         )
         self._logger = logger
+        self._on_problem = on_problem
         self._lock = asyncio.Lock()
 
     def set_retention(self, retention: SessionRetention | None) -> None:
@@ -112,6 +124,7 @@ class FileSessionStore:
             data = await read_kept(await asyncio.to_thread(self._path_of, agent, session_id))
         except OSError as error:
             write_log(self._logger, AgentLog.CHAT_UNREADABLE, {"Kind": failure_kind(error)})
+            self._problem(StoreProblemKind.UNREADABLE, agent)
             return entries
         if data is None:
             return entries
@@ -127,7 +140,13 @@ class FileSessionStore:
                 first_kind = first_kind or failure_kind(error)
         if skipped > 0:
             write_log(self._logger, AgentLog.CHAT_LINES_SKIPPED, {"Count": skipped, "Kind": first_kind})
+            self._problem(StoreProblemKind.UNDECRYPTABLE, agent)  # another key's lines, or damaged ones
         return entries
+
+    def _problem(self, kind: StoreProblemKind, agent: str) -> None:
+        if self._on_problem is not None:
+            with contextlib.suppress(Exception):  # a host's handler that throws never fails the store
+                self._on_problem(StoreProblem(StoreName.SESSIONS, kind, agent))
 
     async def list(self, agent: str) -> _Infos:
         """The agent's chats, newest first."""

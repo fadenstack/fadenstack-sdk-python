@@ -29,7 +29,7 @@ from fadenstack.agents import file_session_store
 from fadenstack.agents.file_session_store import FileSessionStore
 from fadenstack.agents.log import AgentLog
 from fadenstack.agents.session_store import PrunesSessions, SessionRetention
-from fadenstack.agents.store_support import lists_agents
+from fadenstack.agents.store_support import StoreName, StoreProblem, StoreProblemKind, lists_agents
 from fadenstack.agents.transcript import EntryTypes, TranscriptEntry, new_id
 from fadenstack.client.logging import LogEvent
 from fadenstack.client.storage import paths
@@ -143,6 +143,23 @@ async def test_a_torn_or_foreign_line_is_skipped_and_the_list_still_shows_every_
     assert "PLAN" not in texts
     assert "s1.jsonl" not in texts
     assert AgentLog.CHAT_LINES_SKIPPED.event_id == 2051
+
+
+async def test_the_host_is_told_of_lines_it_cannot_read_never_their_content(tmp_path: Path) -> None:
+    """Added for the port: TypeScript's `onProblem` (the agent's store problem handler); .NET's store only logs."""
+    problems: list[StoreProblem] = []
+
+    def told(problem: StoreProblem) -> None:
+        problems.append(problem)
+        raise RuntimeError("a handler that fails never fails the store")
+
+    store = FileSessionStore(tmp_path, XorProtector(), on_problem=told)
+    await store.append("a", "s1", said("PLAN-ONE"))
+    with (tmp_path / "a" / "s1.jsonl").open("ab") as stream:
+        stream.write(b"%%% not base64 %%%\n")
+
+    assert [e.data["text"] for e in await store.read("a", "s1")] == ["PLAN-ONE"]
+    assert problems == [StoreProblem(StoreName.SESSIONS, StoreProblemKind.UNDECRYPTABLE, "a")]
 
 
 async def test_a_session_file_another_process_cannot_be_read_reads_as_empty_and_the_others_are_listed(

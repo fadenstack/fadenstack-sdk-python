@@ -387,3 +387,12 @@ class AgentLog:
         LogLevel.WARNING,
         "Agent {Agent} has no IndexedDB here: its record of tool calls stays in memory for the run",
     )
+    # PARITY: the .NET SDK's event (it has no TypeScript counterpart: a browser always has its database). Where no key store
+    # encrypts the transcripts, the default store keeps them in memory only and says so once.
+    TRANSCRIPTS_NOT_KEPT: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2040,
+        "TranscriptsNotKept",
+        LogLevel.WARNING,
+        "Agent {Agent} keeps session transcripts in memory only: no OS key store is available to encrypt them on disk",
+    )

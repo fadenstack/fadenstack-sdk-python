@@ -1096,6 +1096,7 @@ async def delete_my_data(
     host_removal: HostDataRemover | None = None,
     host_data: HostDataScopeRemover | None = None,
     logger: FadenstackLogger | None = None,
+    on_plan: Callable[[MyDataPlan | None], None] | None = None,
 ) -> DataDeletion:
     """Deletes the person's data in `scope` (an erasure request, GDPR Art. 17; owner, 16 Nov), and the same scope's data of the
     other identities the person ticked (`also_for`, from `my_data_identities.list_identities`; owner, 20 Nov 2026). Each must be
@@ -1106,13 +1107,16 @@ async def delete_my_data(
     logged), then the host's own data (`host_removal`, else `host_data`), counted with the SDK's. `user_id` is the signed-in
     person's user id (None for a server that names no user); `sign_in_server` the address the agent's sign-in is kept under.
     The stores the host passed stay the host's: say so with `host_session_store_left` and `host_approval_store_left`. It does not
-    sign out. .NET: `FadenstackAgent.DeleteMyDataAsync`."""
+    sign out. `on_plan`, when given, is called with the plan `delete_sdk_data` followed (None for `ALL_APPS`) right after the
+    SDK's
+    own data went, before the other identities, the log files and the host's data: the agent forgets the thinking level and the
+    chat retention it holds by it, as .NET's `DeleteSdkData` does. .NET: `FadenstackAgent.DeleteMyDataAsync`."""
     # Checked against the disk before anything goes: only folders a fresh listing holds, never the identity in use.
     others = confirm_identities(also_for, current_folder_name(user_id), scope, app_name, slug, current_server=sign_in_server)
     # The app stops what holds its own folders open (the desktop's browser) before anything goes; when it raises, nothing does.
     if before_removal is not None:
         await before_removal(HostDataRemoval(scope, tuple(others)))
-    deletion, _ = await asyncio.to_thread(
+    deletion, plan = await asyncio.to_thread(
         delete_sdk_data,
         scope,
         user_id=user_id,
@@ -1123,6 +1127,8 @@ async def delete_my_data(
         host_approval_store_left=host_approval_store_left,
         logger=logger,
     )
+    if on_plan is not None:
+        on_plan(plan)
     if others:
         try:
             results = [remove_identity(o, scope, app_name, slug, list(person_folders)) for o in others]

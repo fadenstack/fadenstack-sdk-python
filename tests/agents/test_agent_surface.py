@@ -1,6 +1,5 @@
 """Added for the port: the parts of `agent.ts` and `builder.ts` that are not classes (TypeScript has no test of them): the
-profile's age limit, the name of an undescribed app, and the app's description as a frozen value. The agent and the builder are
-skeletons so far; their bodies and their tests are not ported yet."""
+profile's age limit, the name of an undescribed app, and the app's description as a frozen value."""
 
 from dataclasses import FrozenInstanceError
 from datetime import timedelta
@@ -26,8 +25,7 @@ def test_an_app_description_keeps_what_it_was_given_and_is_frozen() -> None:
         app.name = "other"  # type: ignore[misc]
 
 
-def test_the_skeletons_say_their_bodies_are_not_ported_yet() -> None:
-    with pytest.raises(NotImplementedError, match="Not ported yet"):
-        FadenstackAgent.create_builder()
-    with pytest.raises(NotImplementedError, match="Not ported yet"):
-        AgentBuilder()
+def test_create_builder_gives_a_new_builder_each_time() -> None:
+    first, second = FadenstackAgent.create_builder(), FadenstackAgent.create_builder()
+    assert isinstance(first, AgentBuilder)
+    assert first is not second
