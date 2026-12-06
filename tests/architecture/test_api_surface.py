@@ -25,6 +25,7 @@ import api_surface  # noqa: E402  (a script of this repository, not a package)
         ("testing", "fadenstack.testing"),
         ("skills", "fadenstack.skills"),
         ("mcp", "fadenstack.mcp"),
+        ("provenance", "fadenstack.provenance"),
     ],
 )
 def test_every_typescript_name_has_its_python_name(package: str, module: str) -> None:

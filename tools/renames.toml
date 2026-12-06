@@ -252,3 +252,37 @@ reason = "a duration is a timedelta named without the unit (PORTING.md section 3
 [rename.MAX_CALL_TIMEOUT_S]
 python = "MAX_CALL_TIMEOUT"
 reason = "a duration is a timedelta named without the unit (PORTING.md section 3)"
+
+# -- provenance --
+
+[rename.DeviceSignerStorage]
+python = "-"
+reason = "a device has no IndexedDB or WebCrypto key: DeviceSigner.for_installation keeps the key in the .NET file, users/standalone/keys/provenance-signing.key, protected by the OS (PORTING.md section 1)"
+
+[rename.EditSimilarityOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of suggest_edit_kind and similarity_classifier (PORTING.md section 3)"
+
+[rename.HtmlAttributeMarkerOptions]
+python = "-"
+reason = "an options object is the keyword-only parameter of HtmlAttributeMarker (PORTING.md section 3)"
+
+[rename.MarkerCheckOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of check_marker (PORTING.md section 3)"
+
+[rename.MemorySinkOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of memory_sink (PORTING.md section 3)"
+
+[rename.ProvenanceOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of provenance_module (PORTING.md section 3)"
+
+[rename.ProvenanceReaderOptions]
+python = "-"
+reason = "an options object is the keyword-only parameter of ProvenanceReader (PORTING.md section 3)"
+
+[rename.VisibleLabelMarkerOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of VisibleLabelMarker (PORTING.md section 3)"
