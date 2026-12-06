@@ -49,7 +49,9 @@ _RENEWAL_PREFIX: Final = "fadenstack.renewal:"
 """What `AgentTokenProvider` puts before the store key when it asks a `LockManagerLike` for a lock."""
 
 _NEVER: Final = datetime(1, 1, 2, tzinfo=UTC)
-_ESCAPED_CHARACTERS: Final = frozenset("\"<>&'+")
+_ESCAPED_CHARACTERS: Final = frozenset("\"<>&'+`")
+"""What System.Text.Json's default encoder (`JavaScriptEncoder.Default`) writes as a u-escape within ASCII, the backtick
+included: checked against the .NET SDK's own files."""
 _SHORT_ESCAPES: Final = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}
 _DATE: Final = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:[.,](\d{1,7}))?)?(Z|[+-]\d\d:\d\d)?", re.ASCII)
 _SHARING_VIOLATIONS: Final = (32, 33)  # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION

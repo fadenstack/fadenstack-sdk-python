@@ -186,6 +186,14 @@ def test_a_governed_user_id_is_marked_where_it_could_meet_the_standalone_person(
     again = to_agent_principal({"tenant_id": "t", "user_id": "governed:x", "agent_id": "a"})
     assert again is not None
     assert again.user_id == "governed:governed:x"
+    # Added for the port (PARITY, .NET's rule): the device's folders carry no tenant, so a server's user `standalone` in any
+    # tenant, in any case, is marked too; another id stays as it is.
+    other = to_agent_principal({"tenant_id": "acme", "user_id": "Standalone", "agent_id": "a"})
+    assert other is not None
+    assert other.user_id == "governed:Standalone"
+    plain = to_agent_principal({"tenant_id": "acme", "user_id": "ana", "agent_id": "a"})
+    assert plain is not None
+    assert plain.user_id == "ana"
     assert to_agent_principal({"tenant_id": "t", "user_id": "", "agent_id": "a"}) is None
     assert to_agent_principal("x") is None
 

@@ -229,7 +229,7 @@ async def test_a_stored_token_set_without_a_user_still_loads_and_one_with_a_user
 
 async def test_the_user_and_the_times_are_written_as_the_net_sdk_writes_them(tmp_path: Path) -> None:
     kept = TokenSet(
-        access_token="a+b<c>&'é",
+        access_token="a+b<c>&'é" + chr(0x60),
         access_expires_at=datetime(2026, 10, 30, 10, 0, 0, 120000, tzinfo=UTC),
         refresh_token="r",
         refresh_expires_at=datetime(2026, 11, 30, 10, 0, tzinfo=UTC),
@@ -239,7 +239,7 @@ async def test_the_user_and_the_times_are_written_as_the_net_sdk_writes_them(tmp
         user=SignedInUser(USER_ID.upper(), "anna@example.com", "Anna"),
     )
     assert _encode(kept).decode("ascii") == (
-        '{"access_token":"a\\u002Bb\\u003Cc\\u003E\\u0026\\u0027\\u00E9",'
+        '{"access_token":"a\\u002Bb\\u003Cc\\u003E\\u0026\\u0027\\u00E9\\u0060",'
         '"access_expires_at":"2026-10-30T10:00:00.12+00:00","refresh_token":"r",'
         '"refresh_expires_at":"2026-11-30T10:00:00+00:00","device_id":"d","agent_id":"a-1","agent":"docs",'
         f'"user":{{"id":"{USER_ID}","email":"anna@example.com","display_name":"Anna"}}}}'

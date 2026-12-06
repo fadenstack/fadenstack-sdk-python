@@ -16,6 +16,7 @@ from enum import StrEnum
 from typing import Any, ClassVar, Final, Literal, TypeAlias, TypeVar, cast
 
 from fadenstack.client.grants import GrantClass, GrantTargetType
+from fadenstack.client.storage.paths import governed_user_id
 from fadenstack.client.tools.tool_modes import ToolMode, parse_tool_mode
 
 __all__ = [
@@ -302,11 +303,10 @@ def to_agent_principal(value: object) -> AgentPrincipal | None:
         return None
     # An id that already starts with the marker gets it once more (sdk 0.3.1-rc.4): a server id literally `governed:standalone`
     # would otherwise make the same store names as the governed `standalone` person. .NET: `FadenstackPaths.GovernedUserId`.
-    user_id = (
-        GOVERNED_USER_MARKER + user
-        if (tenant_id == "standalone" and user == "standalone") or user.startswith(GOVERNED_USER_MARKER)
-        else user
-    )
+    # PARITY: TypeScript marks only the pair tenant `standalone`, user `standalone`: its store names carry the tenant. The
+    # device's folders here are .NET's, `users/<user>/` without the tenant, so a user a server names `standalone` (any case) in
+    # any tenant is marked, as .NET marks it; otherwise it would get the person's own AI's folder (ASVS 5.0 V8.2.2).
+    user_id = governed_user_id(user)
     return AgentPrincipal(tenant_id, user_id, agent_id, _str(p.get("device_id")))
 
 

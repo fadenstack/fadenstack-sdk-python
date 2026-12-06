@@ -2,7 +2,8 @@
 arguments or results, a token, a secret, or who the user is. TypeScript: `@fadenstack/agents` `log.ts`. .NET:
 `Fadenstack.Agents/Log.cs` (`Fadenstack.Agents.Log`).
 
-Event ids 2000-2099, the .NET SDK's. The templates are the TypeScript SDK's, byte for byte.
+Event ids 2000-2099, the .NET SDK's. The templates are the TypeScript SDK's, byte for byte; the events only .NET has (those
+of the stores on a disk: 2004, 2005, 2050-2052) keep .NET's.
 """
 
 from __future__ import annotations
@@ -49,6 +50,23 @@ class AgentLog:
         "Agent {Agent} is set to bypass mode, which this server does not allow: every tool call that would ask still asks; "
         "bypass mode never answers the gateway's own tools",
     )
+    DATA_ADOPTED: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2004,
+        "DataAdopted",
+        LogLevel.INFORMATION,
+        "The earlier sessions and approvals ({Folders} folders) moved into the user's own folder",
+    )
+    """The .NET `Log.DataAdopted` (a log of the files on a disk, which TypeScript has no use for): how many folders, nothing
+    else."""
+    DATA_ADOPTION_FAILED: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2005,
+        "DataAdoptionFailed",
+        LogLevel.WARNING,
+        "The earlier sessions and approvals could not move into the user's own folder ({ErrorType}); they stay where they are",
+    )
+    """The .NET `Log.DataAdoptionFailed`: the kind of failure only, never a user or a path."""
     PROFILE_REREAD_FAILED: Final = define_log(
         AGENT_LOG_CATEGORY,
         2009,
@@ -135,6 +153,30 @@ class AgentLog:
         LogLevel.INFORMATION,
         "Governance notice {Outcome} at stage {Stage}, category {Category}, code {Code}, decision {DecisionId}",
     )
+    APPROVALS_UNREADABLE: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2050,
+        "ApprovalsUnreadable",
+        LogLevel.WARNING,
+        "Stored approvals could not be read ({Kind}); the user is asked again",
+    )
+    """The .NET `Log.ApprovalsUnreadable` (the log of a file store, which TypeScript has no use for): the kind of failure only."""
+    CHAT_LINES_SKIPPED: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2051,
+        "ChatLinesSkipped",
+        LogLevel.WARNING,
+        "{Count} lines of a saved chat could not be read (the first: {Kind}); they are skipped",
+    )
+    """The .NET `Log.ChatLinesSkipped` (a log of the files on a disk, which TypeScript has no use for): a count and a kind."""
+    CHAT_UNREADABLE: Final = define_log(
+        AGENT_LOG_CATEGORY,
+        2052,
+        "ChatUnreadable",
+        LogLevel.WARNING,
+        "A saved chat could not be read ({Kind}); it is left out for now",
+    )
+    """The .NET `Log.ChatUnreadable`: the kind of failure only, never the path."""
     APPROVAL_ANSWER_RETRIED: Final = define_log(
         AGENT_LOG_CATEGORY,
         2053,
@@ -142,16 +184,13 @@ class AgentLog:
         LogLevel.WARNING,
         "An approval answer got no word back ({Kind}); it is sent once more",
     )
-    # PARITY: the TypeScript SDK's text ends "Add @fadenstack/provenance (builder.use(provenanceModule()))" and the .NET SDK's
-    # "Add Fadenstack.Provenance (builder.UseProvenance)". Kept as TypeScript has it; the Python name is not settled.
     NO_PROVENANCE_MODULE: Final = define_log(
         AGENT_LOG_CATEGORY,
         2054,
         "NoProvenanceModule",
         LogLevel.WARNING,
         "Agent {Agent} runs on its own model endpoint without the provenance module: what it places in documents carries no "
-        "mark. "
-        "Add fadenstack.provenance (builder.use(provenance_module()))",
+        "mark. Add fadenstack.provenance (builder.use(provenance_module()))",
     )
     """`build()` says once that a standalone agent goes without the provenance module. PARITY: TypeScript's text names its
     package and function (`@fadenstack/provenance`, `provenanceModule()`), .NET's its own (`Fadenstack.Provenance`,
