@@ -1,0 +1,14 @@
+# TypeScript names that have a different Python name, or none, on purpose (PORTING.md §3 and §5).
+# Read by tools/api_surface.py. python = "-" means no counterpart by design; status = "not yet" means still to port.
+
+[rename.isAbortError]
+python = "is_cancelled_error"
+reason = "Python cancels tasks instead of passing abort signals"
+
+[rename.retryAfterMs]
+python = "retry_after"
+reason = "durations are timedelta, named without the unit"
+
+[rename.FetchLike]
+python = "-"
+reason = "an app passes an httpx2 transport instead of a fetch function (PORTING.md §5)"

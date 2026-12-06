@@ -46,6 +46,11 @@ a browser. Keeping the three the same is what keeps them maintainable, so these 
   `model_config = ConfigDict(extra="allow", populate_by_name=True)`. Fields in `snake_case`; an `alias` only where the
   wire's name is not `snake_case`. Unknown fields are kept, as the other SDKs keep them.
 - **SDK values**: `@dataclass(frozen=True, slots=True)`; optional TypeScript fields become fields with a default of None.
+- **Readers**: where TypeScript reads the wire by hand (`toAgentProfile`, `toAgentGrant`, `readNotice`), port the
+  reader with its narrowing rules (missing versus null, wrong types dropped) and return a frozen dataclass; do not
+  replace it with pydantic validation, which would accept or refuse different input. Pydantic models are for the
+  contracts TypeScript types directly (the provenance contract, the chat messages).
+- **Defaults are immutable**: what TypeScript freezes (`Object.freeze`) is a frozen dataclass or a frozen model here.
 - **Durations**: `datetime.timedelta`, named without the unit (`retryAfterMs` → `retry_after`). **Points in time**: aware
   `datetime` in UTC.
 - **Bytes**: `bytes` where TypeScript has `Uint8Array`.

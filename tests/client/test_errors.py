@@ -13,13 +13,12 @@ from fadenstack.client import (
     FadenstackError,
     FadenstackRateLimitedError,
     PictureRefusal,
-    host_transport_error,
     is_agent_disabled,
     is_cancelled_error,
     is_images_disabled,
-    is_network_failure,
     picture_refusal_of,
 )
+from fadenstack.client.errors import host_transport_error, is_network_failure
 
 
 def caused_by(inner: BaseException, depth: int) -> BaseException:
