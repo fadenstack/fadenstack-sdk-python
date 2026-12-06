@@ -1,4 +1,4 @@
-"""References point down only (fadenstack-dev sdk/52 §4, the .NET SDK's `Fadenstack.Architecture.Tests` A1 and A4):
+"""References point down only (the .NET SDK's `Fadenstack.Architecture.Tests` A1 and A4):
 `client` uses nothing above it, `agents` uses `client`, a module uses `client` and `agents` but never another module, and
 no part of the SDK imports the test fakes. Read from the source with `ast`, so a lazy import inside a function counts too.
 """

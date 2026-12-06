@@ -1,8 +1,7 @@
 # Porting to Python
 
 This SDK is the Fadenstack TypeScript SDK in Python, with the .NET SDK's behaviour where a desktop or server differs from
-a browser. Keeping the three the same is what keeps them maintainable, so these rules are strict. The plan behind them is
-`sdk/54-python-sdk-plan.md` in the maintainers' planning repository (rules M1 to M11).
+a browser. Keeping the three the same is what keeps them maintainable, so these rules are strict.
 
 ## 1. Where a file goes
 
@@ -12,7 +11,10 @@ a browser. Keeping the three the same is what keeps them maintainable, so these 
 - A package's `__init__.py` exports what the TypeScript package's `index.ts` exports, under the Python names (§3), and
   lists them in `__all__`.
 - Where TypeScript does what a browser does (IndexedDB, WebCrypto, `chrome.storage`, no programs started), port the
-  .NET SDK's file instead, with its folders, file names and formats (sdk/54 §3.2 lists them).
+  .NET SDK's file instead, with its folders, file names and formats, so a Python app and a .NET app on one device share
+  their data. Today: the session store, preference files, secret protection (DPAPI on Windows), the log files, the
+  machine policy, person folders, and the device agent registry.
+- Never name an internal planning document, a private repository or a lab address in this repository: it is public.
 - Tests: `packages/client/test/routeTemplate.test.ts` → `tests/client/test_route_template.py`.
 
 ## 2. What a module looks like
