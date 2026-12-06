@@ -131,7 +131,7 @@ A program that stops is started again, at most three times (`MAX_RECONNECTS`), a
   - Governed: the administrator's list (`trusted_servers`) decides, and the person's mark means nothing.
 - **The person may raise a single tool** to read or write (`set_tool_class`), never below a destructive hint.
 
-`tool_class_for(hints, trusted=..., raised=...)` is the rule as a function. In governed mode the agent's contract then makes a class stricter and drops what it does not list.
+`tool_class_for(hints, trusted=..., raised=...)` is the rule as a function. In governed mode the agent's contract then makes the class of a tool it lists stricter; a tool it does not list keeps its own class, as the server, with local MCP allowed, holds back no tool for the contract and treats such a tool as unclassified.
 
 ## Tools on request
 

@@ -170,7 +170,7 @@ async def test_counts_a_read_only_hint_from_a_server_the_administrator_trusts_an
         await b.dispose()
 
 
-async def test_lets_the_agents_contract_make_a_class_stricter_and_drops_what_it_does_not_list(
+async def test_lets_the_agents_contract_make_a_class_stricter_and_keeps_what_it_does_not_list(
     fakes: Callable[..., FakeMcpServer],
 ) -> None:
     fake = fakes()
@@ -189,8 +189,9 @@ async def test_lets_the_agents_contract_make_a_class_stricter_and_drops_what_it_
         assert classes(module.statuses[0]) == {"echo": "write", "write_note": "write", "delete_file": "destructive"}
         assert module.statuses[0].state == McpServerState.RUNNING
 
+        # a tool the contract does not list keeps its own class (the server holds back none with local MCP allowed); .NET too
         await (await other.start_session()).send("Hi")
-        assert [t.name for t in narrow.statuses[0].tools] == ["echo"]
+        assert classes(narrow.statuses[0]) == {"echo": "read", "delete_file": "destructive", "write_note": "unknown"}
     finally:
         await agent.dispose()
         await other.dispose()

@@ -812,8 +812,8 @@ class McpModule:
 
     async def get_tools(self, context: AgentContext) -> Sequence[AgentTool]:
         """The agent's tools: `find_tool` and, held back until found, every running server's tools. The class of a tool: the
-        hint rule (and, standalone, the person's raise); in governed mode the agent's contract then makes it stricter and drops
-        what it does not list. TypeScript: `getTools`."""
+        hint rule (and, standalone, the person's raise); in governed mode the agent's contract then makes a tool it lists
+        stricter, and a tool it does not list keeps its own class. TypeScript: `getTools`."""
         async with self._attach_lock:
             return await self._attach(context)
 
@@ -1281,11 +1281,12 @@ class McpModule:
                 # the hint rule; the person's raise counts standalone only (governed: the administrator's word is the contract)
                 raised = None if governed else entry.record.tool_classes.get(listed.name)
                 tool_class = tool_class_for(listed.hints, trusted=trusted, raised=raised)
-                if governed and len(contract) > 0:
-                    in_contract = contract.get(exposed)
-                    if in_contract is None:
-                        continue  # the gateway refuses what the contract does not list
+                in_contract = contract.get(exposed) if governed else None
+                if in_contract is not None:
                     tool_class = effective_tool_class(tool_class, parse_tool_class(in_contract.risk))
+                # A tool the contract does not list is kept with its own class: with local MCP allowed, the gateway holds
+                # back no tool for the contract and treats such a tool as unclassified. PARITY: as .NET's LocalMcpModule;
+                # TypeScript's getTools drops it.
                 infos.append(
                     McpToolInfo(
                         name=exposed,
