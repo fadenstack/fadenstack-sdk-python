@@ -88,7 +88,8 @@ jobs:
           set -euo pipefail
           uv build --out-dir dist
           ls -l dist
-          [ "$(find dist -type f | wc -l)" -eq 2 ] || { echo "::error::Expected a wheel and a source distribution in dist"; exit 1; }
+          # uv also writes a .gitignore into dist: count the wheel and the source distribution only
+          [ "$(find dist -type f \( -name '*.whl' -o -name '*.tar.gz' \) | wc -l)" -eq 2 ] || { echo "::error::Expected a wheel and a source distribution in dist"; exit 1; }
           ls dist/*.whl dist/*.tar.gz
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

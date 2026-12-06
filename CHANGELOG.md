@@ -4,10 +4,11 @@ All notable changes to the Fadenstack Python SDK (the `fadenstack-sdk` package).
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/):
 before 1.0, a minor version may break the API, and this file says where it does.
 
-## [0.3.2rc1] - 2026-12-06
+## [0.3.2rc2] - 2026-12-06
 
 The first published version of the Python SDK: a pre-release, built against Fadenstack server 0.7.1 and 0.7.2. Install it by
-its version (`pip install fadenstack-sdk==0.3.2rc1`). Names and behaviour may still change before 0.3.2.
+its version (`pip install fadenstack-sdk==0.3.2rc2`). Names and behaviour may still change before 0.3.2. The tag v0.3.2rc1
+exists, but its release stopped at a check of the build before anything was published: there is no 0.3.2rc1 package.
 
 ### Security fixes
 

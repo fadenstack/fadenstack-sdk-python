@@ -38,7 +38,7 @@ Security fixes go into the latest release. Update the `fadenstack-sdk` package t
 
 | Version | Security fixes |
 | --- | --- |
-| 0.3.2rc1 (latest, a pre-release) | Yes |
+| 0.3.2rc2 (latest, a pre-release) | Yes |
 
 ## Scope
 
