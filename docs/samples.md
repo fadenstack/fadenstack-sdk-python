@@ -4,7 +4,7 @@ This page covers the samples in the SDK's repository: a console agent that talks
 
 The package is in development and not released, so run the samples from a checkout of the repository's root with Python 3.11 or later and [uv](https://docs.astral.sh/uv/), after `uv sync --all-extras`. Every command below is run from the repository's root.
 
-Where the samples keep things: as in a real app, the SDK keeps its sign-in, sessions, approvals, the record of tool calls and the marking records in the person's own per-user data folder: `%LOCALAPPDATA%\Fadenstack` on Windows, `~/Library/Application Support/Fadenstack` on macOS, `$XDG_DATA_HOME/Fadenstack` (or `~/.local/share/Fadenstack`) on Linux. Standalone, the person's files are in its `users/standalone` folder. `console.py` and `standalone/main.py` write there. The checks keep out of it: `livecheck.py` keeps everything in memory and its folders in a temporary one, and `standalone/main.py --demo` uses a temporary folder. An app does not do that.
+Where the samples keep things: as in a real app, the SDK keeps its sign-in, sessions, approvals, the record of tool calls and the marking records in the person's own per-user data folder: `%LOCALAPPDATA%\Fadenstack` on Windows, `~/Library/Application Support/Fadenstack` on macOS, `$XDG_DATA_HOME/Fadenstack` (or `~/.local/share/Fadenstack`) on Linux. Standalone, the person's files are in its `users/standalone` folder. `console.py` and `standalone/main.py` write there. The checks keep out of it: `livecheck.py` keeps everything in memory and its folders in a temporary one, `livecheck_phases.py` keeps everything in its `--data` folder, and `standalone/main.py --demo` uses a temporary folder. An app does not do that.
 
 ## Console agent
 
@@ -54,7 +54,7 @@ Content marking is on (the records are signed on the device). The commands are `
 
 ## LiveCheck
 
-`samples/livecheck.py` drives the SDK against a running server and reports, check by check, what works. It is the Python counterpart of the TypeScript SDK's `livecheck.mjs` and the .NET SDK's LiveCheck. Use it to check an SDK setup against your server. The server's address is always given on the command line (or in `FADEN_SERVER`); there is no default.
+`samples/livecheck.py` drives the SDK against a running server and reports, check by check, what works. It is the Python counterpart of the TypeScript SDK's `livecheck.mjs`; the counterpart of the .NET SDK's LiveCheck is [`livecheck_phases.py`](#livecheck-in-phases). Use it to check an SDK setup against your server. The server's address is always given on the command line (or in `FADEN_SERVER`); there is no default.
 
 ```bash
 FADEN_USER_EMAIL=user@example.com FADEN_USER_PASSWORD=... \
@@ -100,3 +100,29 @@ uv run python samples/livecheck_fake.py
 ```
 
 The fake has one agent, `browser-assistant`, with the two tools' contract, and one user it creates itself. It approves the pairing in place of a person, and runs the live check with `--pair` and `--images-off`. It takes no options, needs nothing else to be checked out, and nothing leaves the computer.
+
+## LiveCheck in phases
+
+`samples/livecheck_phases.py` is the Python counterpart of the .NET SDK's LiveCheck: the same 32 checks under the same names, run in the order you give them. One run is a phase, and each phase is a process of its own. The steps on the server between phases are yours: publishing a version of the agent, granting it to the user, adding or clearing tool rules, revoking the grant. The phases share `--data`, which holds the sign-in, the sessions, the approvals and the record of tool calls, so a later phase finds what an earlier one left.
+
+```bash
+FADEN_USER_EMAIL=user@example.com FADEN_USER_PASSWORD=... \
+  uv run python samples/livecheck_phases.py --server https://ai.example.internal --ca ca.crt --agent sdk-livecheck \
+  --checks signin,profile,chat,host-read --phase base --data ./livecheck-data
+```
+
+| Option | Meaning |
+|---|---|
+| `--server` | The server. Or set `FADEN_SERVER`. |
+| `--ca` | A PEM file with the one certificate authority to trust, for a server with a private one. Or set `FADEN_CA`. The SDK has no option of its own for this; the script passes an `httpx2` transport (`transport=`). |
+| `--agent` | The agent's slug. Or set `FADEN_AGENT`. `sdk-livecheck` by default. |
+| `--checks` | The checks, comma-separated, in order. `signin,profile,chat` by default. |
+| `--phase` | The phase's name, in the output and in `results-<phase>.json`. `run` by default. |
+| `--data` | The folder the phases share. A temporary one by default. The script writes nothing outside it. |
+| `--mcp` | The command line of the local MCP server for the `local-mcp-*` and `held-arguments` checks. By default the time server under `uvx`, pinned to one version. |
+| `--no-thinking` | Asks Qwen-style models to answer without thinking first. |
+| `--expect-model` | The check `profile` also expects this model. |
+
+The agent's host tool contract lists the three tools the script defines: `read_page` (read), `add_comment` (write) and `delete_page` (destructive). The names of the checks are in the script's docstring. Many need a step on the server first: `denied-before-grant` runs before the grant, `profile-v2` and `local-mcp-allowed` after a version that allows local MCP servers, `tool-rule-deny` and `gateway-approval` after tool rules, and `revoked` after the grant is revoked.
+
+Each check prints `PASS` or `FAIL` with its time, and the phase ends with the count. The results also go to `<data>/results-<phase>.json`, and the exit code is the number of checks that failed. The script decides the approvals itself, so run it against a test agent and a test user, not one with real data behind its tools. The checks `signin` and `sessions` look for plain text in the stored files and expect Windows, where the SDK encrypts them; on macOS and Linux the files are readable by their owner only and not encrypted, and the two checks say so.

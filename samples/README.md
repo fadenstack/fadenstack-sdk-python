@@ -9,12 +9,14 @@ checkout of this repository, after `uv sync --all-extras`. Every command below i
 | `standalone/` | A script that runs on your own model, with no server and no account: choosing and checking the endpoint, a tool that asks before it writes, content marking, Stop everything and "Your data on this device". The counterpart of the TypeScript SDK's web-standalone page, for a console. |
 | `livecheck.py` | Checks an SDK setup against a running Fadenstack server, check by check: sign-in (also by pairing), profile, chat, a host tool that reads, one that asks first, the read-only mode, renewing a token and reporting events. |
 | `livecheck_fake.py` | Runs `livecheck.py` against the SDK's own fake server on this computer: proves the live check itself before you point it at a real server. |
+| `livecheck_phases.py` | The .NET SDK's LiveCheck in Python: 32 named checks, run in phases with the steps on the server between them. |
 
 Where the samples keep things: the SDK keeps its sign-in, sessions, approvals, the record of tool calls and the marking records in
 the person's own per-user data folder, as a real app's does: `%LOCALAPPDATA%\Fadenstack` on Windows, `~/Library/Application
 Support/Fadenstack` on macOS, `$XDG_DATA_HOME/Fadenstack` (or `~/.local/share/Fadenstack`) on Linux. `console.py` and
 `standalone/main.py` write there, so they leave files you can delete with `/forget` (standalone) or by removing the folder. The
-checks keep out of it: `livecheck.py` keeps everything in memory and its folders in a temporary one, and `standalone/main.py --demo`
+checks keep out of it: `livecheck.py` keeps everything in memory and its folders in a temporary one, `livecheck_phases.py` keeps
+everything in its `--data` folder, and `standalone/main.py --demo`
 uses a temporary folder.
 
 ## The console agent on your own model
@@ -92,3 +94,15 @@ uv run python samples/livecheck_fake.py
 ```
 
 The fake runs on this computer's loopback on a free port and approves the pairing itself; nothing leaves the computer.
+
+## The live check in phases
+
+`livecheck_phases.py` runs the same 32 checks as the .NET SDK's LiveCheck, under the same names. Each run is a phase; the steps on
+the server between phases (publishing a version, granting the agent, tool rules) are yours, and the phases share `--data`:
+
+```bash
+FADEN_USER_EMAIL=... FADEN_USER_PASSWORD=... uv run python samples/livecheck_phases.py --server https://faden.example \
+    --ca ca.crt --agent sdk-livecheck --checks signin,profile,chat --phase base --data ./livecheck-data
+```
+
+The exit code is the number of checks that failed; [docs/samples.md](../docs/samples.md) has the options and what the checks need.
