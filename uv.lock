@@ -451,6 +451,7 @@ wheels = [
 name = "fadenstack-sdk"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "httpx2" },
     { name = "keyring", marker = "sys_platform != 'win32'" },
     { name = "platformdirs" },
@@ -466,7 +467,6 @@ mcp = [
 ]
 provenance = [
     { name = "c2pa-python" },
-    { name = "cryptography" },
     { name = "rfc3161-client" },
 ]
 
@@ -483,7 +483,7 @@ dev = [
 requires-dist = [
     { name = "agent-framework-core", marker = "extra == 'maf'", specifier = ">=1.26" },
     { name = "c2pa-python", marker = "extra == 'provenance'", specifier = ">=0.39" },
-    { name = "cryptography", marker = "extra == 'provenance'", specifier = ">=43" },
+    { name = "cryptography", specifier = ">=43" },
     { name = "httpx2", specifier = ">=2.12" },
     { name = "keyring", marker = "sys_platform != 'win32'", specifier = ">=25" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.2,<3" },
@@ -564,8 +564,8 @@ name = "importlib-metadata"
 version = "10.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "lazy-importer", marker = "(python_full_version < '3.15' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')" },
-    { name = "zipp", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
+    { name = "lazy-importer", marker = "(python_full_version < '3.14' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')" },
+    { name = "zipp", marker = "(python_full_version < '3.14' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a6/91/0ef39e4ef4407de276289a3759977ac3a8cc546f59c55d725750eae3f41b/importlib_metadata-10.2.0.tar.gz", hash = "sha256:9413a2029fd9ca5669d27f1386071bbfe3c7ebca0545692ec975088241fe1d79", size = 72457, upload-time = "2026-11-09T19:09:10.915Z" }
 wheels = [

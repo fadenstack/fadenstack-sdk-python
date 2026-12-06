@@ -1,10 +1,14 @@
 """Bypass as a tool mode, and the profile's levels. TypeScript: `test/bypassWire.test.ts` (its first group).
 
-Not yet ported: the group `the client announces what it can do` (needs `FadenstackTransport.announce`, `BYPASS_SUPPORTS`,
-`CLIENT_SUPPORTS_HEADER`, `FadenstackClient.for_agent`, `FakeGateway`) and the group `the second sign-in` (needs
-`FadenstackClient`, `AgentResource.start_step_up` and `poll_step_up`).
+Not yet ported: in the group `the client announces what it can do`, the case `does not announce the flow by itself: a plain
+client sends no header` (needs `FadenstackClient.for_agent`), and the group `the second sign-in` (needs `FadenstackClient`,
+`AgentResource.start_step_up` and `poll_step_up`).
 """
 
+import httpx2
+import pytest
+
+from fadenstack.client.http.transport import BYPASS_SUPPORTS, CLIENT_SUPPORTS_HEADER, FadenstackTransport, RequestSpec
 from fadenstack.client.models import to_agent_profile
 from fadenstack.client.tools.tool_modes import (
     TOOL_MODES,
@@ -44,3 +48,37 @@ def test_is_never_the_default_level_a_profile_names() -> None:
     modes = to_agent_profile({"tool_modes": {"default": "bypass", "ceiling": "bypass", "max": "bypass"}}).tool_modes
     assert modes.ceiling is None
     assert modes.max == ToolMode.BYPASS
+
+
+def recorder(body: object = None, status: int = 200) -> tuple[httpx2.MockTransport, list[httpx2.Request]]:
+    """A transport that answers every request with `body` and keeps what it was asked."""
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(status, json={} if body is None else body)
+
+    return httpx2.MockTransport(handler), seen
+
+
+async def test_announces_nothing_until_told_to_and_then_on_every_request() -> None:
+    transport_, seen = recorder()
+    transport = FadenstackTransport(server_url="https://faden.test", transport=transport_)
+    await transport.get(transport.gateway("v1/features"))
+    transport.announce(*BYPASS_SUPPORTS)
+    await transport.get(transport.gateway("v1/features"))
+    await transport.post(transport.api("api/x"), {})
+    opened = await transport.open(lambda: RequestSpec("GET", transport.gateway("v1/x")))
+    await opened.aread()
+
+    announced = "tool_mode.bypass, bypass.step_up"
+    assert [r.headers.get(CLIENT_SUPPORTS_HEADER) for r in seen] == [None, announced, announced, announced]
+    assert transport.announced == ("tool_mode.bypass", "bypass.step_up")
+
+
+def test_takes_only_feature_names() -> None:
+    transport = FadenstackTransport(server_url="https://faden.test")
+    with pytest.raises(ValueError, match="is not a feature name"):
+        transport.announce("Not a name, really")
+    with pytest.raises(ValueError, match="is not a feature name"):
+        transport.announce("a\r\nX-Injected: 1")

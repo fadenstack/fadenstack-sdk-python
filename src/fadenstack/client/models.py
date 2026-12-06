@@ -168,7 +168,7 @@ class PlainHttpMode(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class LocalMcpSettings:
-    """Local MCP servers (`local_mcp`). `plain_http` (sdk/51 F05, core 0.7.1rc19): plain http to MCP servers on the local
+    """Local MCP servers (`local_mcp`). `plain_http` (core 0.7.1rc19): plain http to MCP servers on the local
     network is `allow`ed or `deny` (the default); absent or anything else reads as `deny`, and developer mode does not
     override it. .NET: `LocalMcpSettings.PlainHttp`."""
 
@@ -466,7 +466,7 @@ def to_agent_profile(json: object) -> AgentProfile:
         else None,
         builtin_skills=BuiltinSkillsSettings(mode=_text(builtin_skills.get("mode"), "allow")) if "builtin_skills" in p else None,
         tool_modes=ToolModeSettings(
-            # Never Bypass (sdk/38 D2): a default the server names as Bypass is Ask.
+            # Never Bypass: a default the server names as Bypass is Ask.
             default=default if default is not None and default != ToolMode.BYPASS else ToolMode.ASK,
             # No ceiling, or Bypass as the ceiling: no limit below Bypass (the agent narrows it to Auto where Bypass is not
             # offered).
@@ -654,7 +654,7 @@ class LocalMcpAttachedEvent(_ClientEventBase):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LocalMcpPlainHttpEvent(_ClientEventBase):
-    """The person switched plain http on the local network on or off for one of their MCP servers (sdk/51 F05; core
+    """The person switched plain http on the local network on or off for one of their MCP servers (core
     0.7.1rc19): content-free, which server (its origin only) and on or off. Core refuses a whole batch with a type it does
     not know, so the SDK sends it only where the profile's `features` list `client_events.local_mcp_plain_http`. .NET:
     `LocalMcpPlainHttpEvent`."""

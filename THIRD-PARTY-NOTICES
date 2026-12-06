@@ -42,6 +42,13 @@ fadenstack-sdk (the core install)
   httpx2-jsfetch 1.0 (BSD-3-Clause), only where httpx2 runs in a browser (Python 3.12 or later on Emscripten)
     Copyright © 2026 to present Pydantic Services Inc. and individual contributors; Copyright © 2019, Encode OSS Ltd.
 
+  cryptography 51.0.1 (Apache-2.0 OR BSD-3-Clause), the encryption of files kept with the system keyring
+    Copyright (c) Individual contributors. (the BSD licence file)
+  cffi 2.1.1 (MIT-0), brought by cryptography
+    Copyright: see the package's licence file
+  pycparser 3.12 (BSD-3-Clause), brought by cffi
+    Copyright (c) 2008-2027, Eli Bendersky
+
 fadenstack-sdk (the core install), the system keyring
   keyring and what it brings are dependencies of the core install on every platform except Windows.
   keyring 25.7.0 (MIT), every platform except Windows
@@ -66,12 +73,6 @@ fadenstack-sdk (the core install), the system keyring
     Copyright (c) 2017 Thomas Kluyver
   secretstorage 3.5.0 (BSD-3-Clause), Linux only, brought by keyring
     Copyright 2012-2025 Dmitry Shachnev
-  cryptography 51.0.1 (Apache-2.0 OR BSD-3-Clause), Linux only, brought by secretstorage
-    Copyright (c) Individual contributors. (the BSD licence file)
-  cffi 2.1.1 (MIT-0), brought by cryptography
-    Copyright: see the package's licence file
-  pycparser 3.12 (BSD-3-Clause), brought by cffi
-    Copyright (c) 2008-2027, Eli Bendersky
 
 ====================================================================================================
 == Installed with the optional extras (direct dependencies only) ==
@@ -87,8 +88,6 @@ fadenstack-sdk[provenance]
     Copyright: see the package's licence file
   rfc3161-client 1.0.9 (Apache-2.0)
     Copyright: see the package's licence file
-  cryptography 51.0.1 (Apache-2.0 OR BSD-3-Clause)
-    Copyright (c) Individual contributors. (the BSD licence file)
 
 fadenstack-sdk[maf]
   agent-framework-core 1.26.0 (MIT)

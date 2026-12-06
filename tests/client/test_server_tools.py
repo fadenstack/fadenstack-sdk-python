@@ -1,7 +1,7 @@
 """The organisation's MCP tools the server lists for the signed-in user (.NET AgentToolsTests). TypeScript:
 `test/serverTools.test.ts`.
 
-Not yet ported (they need `FadenstackClient`, `StaticTokenProvider`, `AgentResource.list_tools`, `FakeGateway`):
+Not yet ported (they need `FadenstackClient` and `AgentResource.list_tools`):
 `lists the tools with whether each is allowed and switched on, from GET /v1/agents/{agent}/tools`,
 `answers an empty list for a server with no tools, and null for one that cannot list them`,
 `an unknown agent is still an error`, `a forbidden user is an error, not an empty list`, and

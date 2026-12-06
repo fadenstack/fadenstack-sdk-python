@@ -7,7 +7,7 @@ Added for the port (TypeScript tests them through `streamTimeout.test.ts` and `e
 and `OpenAiFake`): the idle timeout and the three limits, on `read_sse` alone.
 
 Not yet ported: `streamTimeout.test.ts` (the client's `stream_idle_timeout`: needs `FadenstackClient` and its chat client), and
-the limit cases of `endpointClient.test.ts` (need `DirectChatClient` and `OpenAiFake`).
+the limit cases of `endpointClient.test.ts` (need `DirectChatClient`).
 """
 
 import asyncio

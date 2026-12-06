@@ -1,7 +1,7 @@
-"""The client-side fixes of the SDK sync against core 0.7.0 (fadenstack-dev sdk/43 §2: T4, T5, T6). TypeScript:
+"""The client-side fixes of the SDK sync against core 0.7.0. TypeScript:
 `test/sync070.test.ts`.
 
-Not yet ported (they need `FadenstackClient`, `AgentResource` and a token provider): the group `a step-up challenge (T4)` (both
+Not yet ported (they need `FadenstackClient` and `AgentResource`): the group `a step-up challenge (T4)` (both
 cases), `a grant list with a grant this SDK cannot read (T5)` as a whole (its `toAgentGrants` line is ported below as
 `test_to_agent_grants_keeps_the_others_and_leaves_that_one_out`), and the group `a development server over http (T6)`.
 """

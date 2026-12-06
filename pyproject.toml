@@ -24,12 +24,13 @@ dependencies = [
   "pydantic>=2.7",
   "httpx2>=2.12",
   "platformdirs>=4.2",
+  "cryptography>=43",
   "keyring>=25; sys_platform != 'win32'",
 ]
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.2,<3"]
-provenance = ["c2pa-python>=0.39", "rfc3161-client>=1.0.3", "cryptography>=43"]
+provenance = ["c2pa-python>=0.39", "rfc3161-client>=1.0.3"]
 maf = ["agent-framework-core>=1.26"]
 testing = []
 
@@ -65,6 +66,9 @@ dev = [
 line-length = 130
 target-version = "py311"
 src = ["src", "tests"]
+
+[tool.ruff.format]
+line-ending = "lf"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ASYNC", "PT", "N", "S", "C4", "PIE", "RET", "PL"]

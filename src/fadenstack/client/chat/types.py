@@ -436,7 +436,7 @@ class ChatOptions:
     chat stages for a person's own endpoint. .NET: `ChatOptions.Instructions`."""
     unread: bool | None = None
     """Set to `True` on a request whose answer no person reads (a classification, a message between agents): only then may a
-    person's own endpoint be asked to leave its text watermark off (`EndpointDialect.watermark_switch_off`, sdk/51 F10).
+    person's own endpoint be asked to leave its text watermark off (`EndpointDialect.watermark_switch_off`).
     Text people read always keeps it. Only `True` counts; nothing else is read as unread, and the gateway's client ignores
     it. .NET: `FadenstackChatOptions.Unread` (the key `faden.unread` in `AdditionalProperties`); TypeScript has a plain
     option. Nothing in the SDK marks a call unread yet."""

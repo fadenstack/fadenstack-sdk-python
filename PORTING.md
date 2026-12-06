@@ -63,6 +63,10 @@ a browser. Keeping the three the same is what keeps them maintainable, so these 
   `is_cancelled_error`.
 - TypeScript's `fetch` option → `transport: httpx2.AsyncBaseTransport | None = None`. The SDK builds its own
   `httpx2.AsyncClient` around it, so timeouts, redirects and headers stay the SDK's. Tests pass an `httpx2.MockTransport`.
+- Bad arguments: TypeScript throws `TypeError` (or `RangeError`) for any of them. Here a bad value (an address that is
+  not one, a duration that is not positive, unreadable saved data, an empty or repeated name) is `ValueError`; a
+  missing argument or one of the wrong kind is `TypeError`. A message that names an option names the Python
+  parameter (`allow_insecure_http`, not `allowInsecureHttp`).
 - A failed request: `httpx2.TransportError` is unreachable (`is_network_failure`); anything else from the app's own
   transport is `host_transport_error(...)`, as TypeScript's `hostFetchError`.
 - Listeners: a method that registers a callback and returns a function that removes it, as in TypeScript.

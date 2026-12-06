@@ -3,8 +3,7 @@ TypeScript: `packages/client/test/routeTemplate.test.ts` (the same cases); .NET:
 `LoggingTests.A_route_keeps_plain_words_and_hides_the_rest`. The logged route must never carry an id, a file name or a key
 in an endpoint's base path.
 
-Not yet ported: "an endpoint whose base path holds a key logs the template, never the key" (needs DirectChatClient and
-OpenAiFake).
+Not yet ported: "an endpoint whose base path holds a key logs the template, never the key" (needs DirectChatClient).
 """
 
 import httpx2

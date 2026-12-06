@@ -85,9 +85,9 @@ def decide_tool(
     ```
 
     An open-world tool (`open_world`: the stricter of the tool's own mark and the gateway's) asks below `auto` where the
-    table says run: what it is given leaves the organisation, and injected text can put private data into it (sdk/51 F08
-    §4; OWASP Top 10 for LLM Applications 2025, LLM02, LLM06). `auto` and `bypass` run it. The contract's `approval`
-    goes on top, as before: `never` still runs a read or write tool. TypeScript: `decideTool`.
+    table says run: what it is given leaves the organisation, and injected text can put private data into it (OWASP
+    Top 10 for LLM Applications 2025, LLM02, LLM06). `auto` and `bypass` run it. The contract's `approval` goes on top,
+    as before: `never` still runs a read or write tool. TypeScript: `decideTool`.
     """
     # Contract hints never unhide a tool or relax a destructive/unknown class.
     if mode != ToolMode.OFF and (mode != ToolMode.READ_ONLY or tool_class == ToolClass.READ):
@@ -101,7 +101,7 @@ def decide_tool(
 
 def conversation_only(mode: ToolMode, open_world: bool | None) -> bool:
     """Whether an approval of an open-world call may stand only for the conversation: below `auto` it asks because what it
-    is given leaves the organisation, so neither "always" nor a time grant answers it (sdk/51 F08 §4). TypeScript:
+    is given leaves the organisation, so neither "always" nor a time grant answers it. TypeScript:
     `conversationOnly`."""
     return open_world is True and _MODE_ORDER.index(mode) < _MODE_ORDER.index(ToolMode.AUTO)
 

@@ -1,6 +1,6 @@
 """The provenance routes, receipts and checks. TypeScript: `test/provenance.test.ts`.
 
-Not yet ported (they need `FakeGateway`, `FadenstackClient`, `AgentResource.provenance`, the server's provenance routes and the
+Not yet ported (they need `FadenstackClient`, `AgentResource.provenance`, the server's provenance routes and the
 chat client): the group `the agent's provenance routes` (all five cases), the group `the server's provenance routes` (all
 three cases), and in `receipts` the cases `come at the end of a streamed answer, as an event and as a receipt`, `are
 unsigned, with the reason, when the server could not sign one`, `are named in a header when the answer is not streamed` and

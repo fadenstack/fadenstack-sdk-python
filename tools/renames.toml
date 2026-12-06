@@ -12,3 +12,39 @@ reason = "durations are timedelta, named without the unit"
 [rename.FetchLike]
 python = "-"
 reason = "an app passes an httpx2 transport instead of a fetch function (PORTING.md §5)"
+
+[rename.SERVER_CHECK_TIMEOUT_MS]
+python = "SERVER_CHECK_TIMEOUT"
+reason = "a duration is a timedelta, named without the unit (PORTING.md section 4)"
+
+[rename.TransportOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of FadenstackTransport (PORTING.md section 3)"
+
+[rename.AgentTokenProviderOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of AgentTokenProvider (PORTING.md section 3)"
+
+[rename.AgentPairingOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of AgentPairing (PORTING.md section 3)"
+
+[rename.PairingStartOptions]
+python = "-"
+reason = "an options object is the keyword-only parameter `agents` of AgentPairing.start (PORTING.md section 3)"
+
+[rename.PairingWaitOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of AgentPairing.wait (PORTING.md section 3)"
+
+[rename.PasswordLoginOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of login_with_password (PORTING.md section 3)"
+
+[rename.ServerCheckOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of check_server (PORTING.md section 3)"
+
+[rename.FakeGatewayOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of FakeGateway (PORTING.md section 3)"

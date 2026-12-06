@@ -1,6 +1,6 @@
 """Server-held grants and the Bypass step-up wire. TypeScript: `test/grants.test.ts`.
 
-Not yet ported (they need `FadenstackClient`, `AgentResource` and its grant and step-up routes, and a transport):
+Not yet ported (they need `FadenstackClient`, `AgentResource` and its grant and step-up routes):
 `maps only the returned scope, server clock and narrowed limits`,
 `implements inspection, pause/resume, revocation and extension without creating another grant`,
 `parses lists with the server clock and rejects malformed status/scope/budgets` (its `toAgentGrant` loop is ported below as
