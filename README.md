@@ -8,6 +8,21 @@ It follows the feature set and the names of the
 [Fadenstack TypeScript SDK](https://github.com/fadenstack/fadenstack-sdk-typescript), and, where a desktop differs
 from a browser, the behaviour of the [Fadenstack .NET SDK](https://github.com/fadenstack/fadenstack-sdk-dotnet).
 
+## What is in it
+
+- `fadenstack.client`: the connection to a Fadenstack server, sign-in by password or pairing, and the connection to your own
+  model endpoint.
+- `fadenstack.agents`: the governed agent runtime: sessions, host tools, tool modes, approvals, the record of tool calls,
+  your data on the device and Stop everything.
+- `fadenstack.secrets`: protected storage of keys and sign-ins on the device.
+- `fadenstack.skills`, `fadenstack.mcp` (local servers and programs), `fadenstack.provenance` (content marking).
+- `fadenstack.maf`: the bridge to the Microsoft Agent Framework.
+- `fadenstack.testing`: a fake server and a fake endpoint for tests.
+
+[docs/index.md](docs/index.md) is where the documentation starts, and [samples/README.md](samples/README.md) has the samples. The
+package is installed with `pip install fadenstack-sdk` once it has been released; until the first release there is nothing to
+install, and you work from a checkout of this repository (see below).
+
 ## Contributing
 
 How the code is ported, named and tested is in [PORTING.md](PORTING.md). Read it, and then
