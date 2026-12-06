@@ -6,13 +6,14 @@ TypeScript: `test/compaction.test.ts`.
 Adaptations: a length counts code points (PORTING.md §4). The case that drops "a lone high surrogate" of a preview has its own
 numbers (see the `PARITY` note there).
 
-Not yet ported (the cases that need a whole agent, `setup()` of `test/helpers.ts`, or `readResult.ts`):
+The six cases of group "part B: read_result" are in `test_read_result_unit.py`.
+
+Not yet ported (the cases that need a whole agent, `setup()` of `test/helpers.ts`):
 - group "in a session": "sends a long read cut, keeps the transcript whole, and tells the app", "builds a request the model
   refuses as too long again at 75%, once", "ends the turn on a second refusal, as before", "retries the gateway's refusal inside
   a stream the same way", "retries without a window too: the retry keys on the code alone" (they need the agent, its gateway
   fake and `FadenstackApiError` retries).
-- group "part B: read_result" (all seven cases: they need `readFromTranscript` and `READ_RESULT_MAX_LENGTH` of `readResult.ts`).
-- group "part B: in a session" (all eight cases: they need the agent, the fake gateway, `read_result` as a tool and the stages).
+- group "part B: in a session" (all seven cases: they need the agent, the fake gateway, `read_result` as a tool and the stages).
 """
 
 from __future__ import annotations
