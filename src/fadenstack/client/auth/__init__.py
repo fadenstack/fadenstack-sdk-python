@@ -1,5 +1,6 @@
 """Sign-in: tokens, pairing and the server check. TypeScript: `@fadenstack/client` `auth/`."""
 
+from fadenstack.client.auth.file_token_store import FileTokenStore, TokenStoreLock
 from fadenstack.client.auth.pairing import (
     MAX_PAIRING_AGENTS,
     AgentPairing,
@@ -39,6 +40,7 @@ __all__ = [
     "FadenstackPairingDeniedError",
     "FadenstackPairingExpiredError",
     "FadenstackPairingUnsupportedError",
+    "FileTokenStore",
     "InProcessLocks",
     "LockManagerLike",
     "MemoryTokenStore",
@@ -53,6 +55,7 @@ __all__ = [
     "TokenProvider",
     "TokenSet",
     "TokenStore",
+    "TokenStoreLock",
     "check_server",
     "forget_sign_in",
     "login_with_password",

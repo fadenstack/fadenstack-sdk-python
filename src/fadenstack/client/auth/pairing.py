@@ -346,7 +346,7 @@ class AgentPairing:
         allow `http://` to another machine, for a development server; off: https, or plain http only to this machine.
         `logger`: where progress is logged (no code, no token, never who signed in).
         """
-        base = require_secure_url(api_url, "apiUrl", allow_insecure_http)
+        base = require_secure_url(api_url, "api_url", allow_insecure_http)
         self._api = base if base.path.endswith("/") else base.copy_with(path=f"{base.path}/")
         self._store: TokenStore = store if store is not None else MemoryTokenStore()
         self._transport = transport

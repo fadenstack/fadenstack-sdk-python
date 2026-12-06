@@ -1,7 +1,15 @@
-"""The gateway's chat: its messages, options and updates, and the bounded reader of its event stream.
+"""The gateway's chat: its messages, options and updates, the chat client, and the bounded reader of its event stream.
 TypeScript: `@fadenstack/client` `chat/`.
 """
 
+from fadenstack.client.chat.chat_client import (
+    ChatClientSettings,
+    FadenstackChatClient,
+    StreamAssembler,
+    request_body,
+    to_fadenstack_event,
+    tool_call,
+)
 from fadenstack.client.chat.sse import (
     SSE_ENDPOINT_LIMITS,
     SSE_GATEWAY_LIMITS,
@@ -55,6 +63,7 @@ __all__ = [
     "SSE_ENDPOINT_LIMITS",
     "SSE_GATEWAY_LIMITS",
     "AssistantMessage",
+    "ChatClientSettings",
     "ChatMessage",
     "ChatOptions",
     "ChatResponse",
@@ -64,6 +73,7 @@ __all__ = [
     "EndpointMarking",
     "EndpointMarkingUpdate",
     "EventUpdate",
+    "FadenstackChatClient",
     "FadenstackEvent",
     "FinishReason",
     "FinishUpdate",
@@ -79,6 +89,7 @@ __all__ = [
     "RefusedUpdate",
     "SseEvent",
     "SseLimits",
+    "StreamAssembler",
     "SystemMessage",
     "TextPart",
     "TextUpdate",
@@ -95,5 +106,8 @@ __all__ = [
     "WireToolFunction",
     "event_kind",
     "read_sse",
+    "request_body",
     "stream_too_large",
+    "to_fadenstack_event",
+    "tool_call",
 ]

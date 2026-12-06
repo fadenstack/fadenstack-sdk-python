@@ -1,9 +1,8 @@
 """Sign-in by pairing (.NET PairingTests): the code, the polling rules, the saved sign-in, and signing out. TypeScript:
 `test/pairing.test.ts`.
 
-Not yet ported (needs `FadenstackClient`): in `pairing against the fake server`, `signs a person in: approved in the console, the
-app chats with the tokens it got`, which reads the agent's profile through the client; `test_signs_a_person_in_..._through_the_
-transport` below plays it with `FadenstackTransport` in the client's place.
+The case `signs a person in: approved in the console, the app chats with the tokens it got` is played twice: with the client
+(under its TypeScript name), and with `FadenstackTransport` in the client's place (`..._through_the_transport`).
 
 Adaptations: a pairing is cancelled by cancelling the task (TypeScript: an `AbortSignal`, and the overload that takes one in
 place of the options has no counterpart, so its call is left out of `sends agents (the first included) only for several
@@ -36,6 +35,7 @@ from fadenstack.client.auth.pairing import (
     PairingState,
 )
 from fadenstack.client.auth.tokens import AgentTokenProvider, MemoryTokenStore, SignedInUser, TokenSet
+from fadenstack.client.client import FadenstackClient
 from fadenstack.client.errors import (
     FadenstackError,
     FadenstackHttpsRequiredError,
@@ -433,6 +433,26 @@ async def pair(gateway: FakeGateway) -> tuple[AgentPairing, MemoryTokenStore, Pa
 
 def hello(request: FakeModelRequest) -> FakeReply:
     return FakeReply(text="Hello.")
+
+
+async def test_signs_a_person_in_approved_in_the_console_the_app_chats_with_the_tokens_it_got() -> None:
+    gateway = FakeGateway(**options(model=hello))
+    pairing, store, start = await pair(gateway)
+    assert len(gateway.pairings) == 1
+    first = gateway.pairings[0]
+    assert (first.agent, first.device_label, first.client, first.state) == ("docs", "Browser on PC", APP, "pending")
+    waiting_task = asyncio.create_task(pairing.wait(start))
+    gateway.approve_pairing("user@example.com")
+    result = await waiting_task
+    assert result.signed_in_user is not None
+    assert result.signed_in_user.email == "user@example.com"
+    assert [(s.agent, s.label, s.user_id) for s in gateway.sign_ins] == [("docs", "Browser on PC", "user-1")]
+    provider = AgentTokenProvider(api_url=gateway.server_url, agent="docs", store=store, transport=gateway.transport)
+    client = FadenstackClient(server_url=gateway.server_url, agent="docs", credentials=provider, transport=gateway.transport)
+    assert client.agent is not None
+    assert (await client.agent.get_profile()).slug == "docs"
+    # the pairing is consumed
+    assert gateway.pairings[0].state == "consumed"
 
 
 async def test_signs_a_person_in_approved_in_the_console_the_app_reads_its_profile_with_its_tokens_through_the_transport() -> (

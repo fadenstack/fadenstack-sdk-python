@@ -17,8 +17,9 @@ from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import TYPE_CHECKING, Final, Self
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 import httpx2
 
@@ -46,6 +47,7 @@ __all__ = [
     "FadenstackTransport",
     "RequestSpec",
     "absolute_url",
+    "encode_uri_component",
     "form_body",
     "is_loopback",
     "is_step_up_challenge",
@@ -126,6 +128,12 @@ def form_body(fields: Mapping[str, str]) -> str:
     return "&".join(f"{_form_text(name)}={_form_text(value)}" for name, value in fields.items())
 
 
+def encode_uri_component(text: str) -> str:
+    """`encodeURIComponent`: everything but letters, digits and `-_.!~*'()` is percent-encoded (UTF-8). Not in TypeScript's
+    exports, where it is global; for a name that goes into a route."""
+    return quote(text, safe="-_.!~*'()")
+
+
 def _form_text(text: str) -> str:
     return quote_plus(text, safe="*").replace("~", "%7E")
 
@@ -159,9 +167,9 @@ class FadenstackTransport:
         token). None by default.
         """
         self._logger = logger
-        self.server_url: httpx2.URL = _with_slash(_require_url(server_url, "serverUrl", allow_insecure_http))
+        self.server_url: httpx2.URL = _with_slash(_require_url(server_url, "server_url", allow_insecure_http))
         self.api_url: httpx2.URL = _with_slash(
-            _require_url(api_url if api_url is not None else self.server_url, "apiUrl", allow_insecure_http)
+            _require_url(api_url if api_url is not None else self.server_url, "api_url", allow_insecure_http)
         )
         self._credentials = credentials
         self._supports: dict[str, None] = {}
@@ -186,6 +194,7 @@ class FadenstackTransport:
                 transport=_Borrowed(self.transport) if self.transport is not None else None,
                 follow_redirects=False,
                 timeout=None,
+                cookies=httpx2.Cookies(CookieJar(DefaultCookiePolicy(allowed_domains=[]))),  # a jar that keeps nothing
             )
         return self._client
 

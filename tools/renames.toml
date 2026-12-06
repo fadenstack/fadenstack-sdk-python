@@ -48,3 +48,11 @@ reason = "an options object is the keyword-only parameters of check_server (PORT
 [rename.FakeGatewayOptions]
 python = "-"
 reason = "an options object is the keyword-only parameters of FakeGateway (PORTING.md section 3)"
+
+[rename.CreateAgentOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of create_agent (PORTING.md section 3)"
+
+[rename.ListModelsOptions]
+python = "-"
+reason = "an options object is the keyword-only parameters of list_models (PORTING.md section 3)"

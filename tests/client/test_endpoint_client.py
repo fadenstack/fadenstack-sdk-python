@@ -1,7 +1,7 @@
 """The person's own endpoint as a chat streamer, and its transport rules. TypeScript: `test/endpointClient.test.ts`.
 
-Ported: the group `the URLs`. Not yet ported (they need `DirectChatClient`, `EndpointCheck`, `EndpointDialect`, the endpoint
-transport and `StreamAssembler`): the groups `the request`, `what a plain endpoint does that
+Ported: the group `the URLs`. Not yet ported (they need `DirectChatClient`, `EndpointCheck`, `EndpointDialect` and the endpoint
+transport; `StreamAssembler` is ported): the groups `the request`, `what a plain endpoint does that
 the gateway does not`, `the dialects`, `the transport rules`, `the errors` and `the watermark as an answer reports it (F03 item 8,
 F10)`.
 """

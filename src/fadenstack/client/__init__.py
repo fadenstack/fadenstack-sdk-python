@@ -44,6 +44,14 @@ from fadenstack.client.chat import (
     ContentPart,
     FinishReason,
 )
+from fadenstack.client.chat.chat_client import (
+    ChatClientSettings,
+    FadenstackChatClient,
+    StreamAssembler,
+    request_body,
+    to_fadenstack_event,
+    tool_call,
+)
 from fadenstack.client.chat.sse import (
     SSE_ENDPOINT_LIMITS,
     SSE_GATEWAY_LIMITS,
@@ -64,6 +72,10 @@ from fadenstack.client.chat.types import (
     Usage,
     WireToolCall,
     event_kind,
+)
+from fadenstack.client.client import (
+    FadenstackClient,
+    FadenstackClientOptions,
 )
 from fadenstack.client.endpoints.endpoint_errors import (
     EndpointContextLengthError,
@@ -247,6 +259,27 @@ from fadenstack.client.provenance.receipts import (
     read_receipt_header,
     receipt_id_of,
 )
+from fadenstack.client.resources import (
+    HOST_TOOL_DISPATCH_FEATURE,
+    MAX_EVENTS_PER_REPORT,
+)
+from fadenstack.client.resources.agent import (
+    AgentResource,
+    HostToolCheck,
+    HostToolDecision,
+)
+from fadenstack.client.resources.agent_setup import (
+    AgentDefinition,
+    CreatedAgent,
+    create_agent,
+    list_models,
+)
+from fadenstack.client.resources.provenance import (
+    AgentProvenanceResource,
+    ProvenanceResource,
+    to_provenance_policy,
+    to_signed_record,
+)
 from fadenstack.client.server_tools import (
     AgentToolInfo,
     to_agent_tool_list,
@@ -277,8 +310,10 @@ __all__ = [
     "DEVICE_LIMITS",
     "EDIT_KINDS",
     "GOVERNED_USER_MARKER",
+    "HOST_TOOL_DISPATCH_FEATURE",
     "MARKED_EDIT_KINDS",
     "MARK_LAYERS",
+    "MAX_EVENTS_PER_REPORT",
     "MAX_PAIRING_AGENTS",
     "NO_LOGGER",
     "OPEN_WORLD_ENFORCED",
@@ -298,10 +333,13 @@ __all__ = [
     "TRAINED_ALGORITHMIC_MEDIA",
     "AddressScope",
     "AgentClientEvent",
+    "AgentDefinition",
     "AgentGrant",
     "AgentPairing",
     "AgentPrincipal",
     "AgentProfile",
+    "AgentProvenanceResource",
+    "AgentResource",
     "AgentTokenProvider",
     "AgentToolInfo",
     "Anchors",
@@ -311,6 +349,7 @@ __all__ = [
     "ApprovalLevel",
     "ApprovalSettings",
     "BypassSettings",
+    "ChatClientSettings",
     "ChatMessage",
     "ChatOptions",
     "ChatOutcome",
@@ -319,6 +358,7 @@ __all__ = [
     "ChatUpdate",
     "ClientLog",
     "ContentPart",
+    "CreatedAgent",
     "DetectorInfo",
     "EditKind",
     "EndpointContextLengthError",
@@ -333,6 +373,9 @@ __all__ = [
     "FadenstackApiError",
     "FadenstackAuthenticationError",
     "FadenstackBadCredentialsError",
+    "FadenstackChatClient",
+    "FadenstackClient",
+    "FadenstackClientOptions",
     "FadenstackError",
     "FadenstackEvent",
     "FadenstackHttpsRequiredError",
@@ -358,6 +401,8 @@ __all__ = [
     "GrantScope",
     "GrantStepUp",
     "GrantTarget",
+    "HostToolCheck",
+    "HostToolDecision",
     "JsonSchema",
     "LayerOutcome",
     "LengthClass",
@@ -390,6 +435,7 @@ __all__ = [
     "PlainHttpRefusal",
     "ProvenancePolicy",
     "ProvenanceRecordPayload",
+    "ProvenanceResource",
     "ReasonCode",
     "ReasoningEffort",
     "ReceiptNote",
@@ -411,6 +457,7 @@ __all__ = [
     "StepUpProof",
     "StepUpSettings",
     "StepUpStarted",
+    "StreamAssembler",
     "SystemInfo",
     "TokenProvider",
     "TokenSet",
@@ -433,6 +480,7 @@ __all__ = [
     "check_server",
     "console_logger",
     "conversation_only",
+    "create_agent",
     "decide_tool",
     "define_log",
     "digital_source_type",
@@ -453,6 +501,7 @@ __all__ = [
     "is_reason_code",
     "is_refusal",
     "json_request",
+    "list_models",
     "login_with_password",
     "narrowest_mode",
     "normalize_text",
@@ -467,6 +516,7 @@ __all__ = [
     "read_sse",
     "read_token_set",
     "receipt_id_of",
+    "request_body",
     "retry_after",
     "text_sha256",
     "to_agent_grant",
@@ -474,9 +524,13 @@ __all__ = [
     "to_agent_profile",
     "to_agent_tool_list",
     "to_api_error",
+    "to_fadenstack_event",
     "to_local_retention",
+    "to_provenance_policy",
+    "to_signed_record",
     "to_skill_list",
     "to_wire_event",
     "to_wire_manifest",
+    "tool_call",
     "write_log",
 ]

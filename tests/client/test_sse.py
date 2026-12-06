@@ -3,11 +3,10 @@
 TypeScript's last case aborts a `signal`; Python has none and cancels the task, so that case is ported as the task being
 cancelled (`test_stops_when_the_task_is_cancelled`, and the body is closed).
 
-Added for the port (TypeScript tests them through `streamTimeout.test.ts` and `endpointClient.test.ts`, which need the client
-and `OpenAiFake`): the idle timeout and the three limits, on `read_sse` alone.
+Added for the port (TypeScript tests them through `streamTimeout.test.ts`, ported as `test_stream_timeout.py`, and
+`endpointClient.test.ts`): the idle timeout and the three limits, on `read_sse` alone.
 
-Not yet ported: `streamTimeout.test.ts` (the client's `stream_idle_timeout`: needs `FadenstackClient` and its chat client), and
-the limit cases of `endpointClient.test.ts` (need `DirectChatClient`).
+Not yet ported: the limit cases of `endpointClient.test.ts` (need `DirectChatClient`).
 """
 
 import asyncio

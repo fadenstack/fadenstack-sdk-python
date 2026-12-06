@@ -1,20 +1,18 @@
 """The password sign-in's typed errors, as .NET's SignInErrorTests. TypeScript:
 `test/signInErrors.test.ts`. A certificate error is .NET only: a browser does not say.
 
-Not yet ported (they need `FadenstackClient`): in `the other typed errors`, `the client transport refuses plain http with the
-typed error, still a TypeError` and `a URL that does not parse, or another scheme, stays a plain TypeError`.
-
 Adaptations: a network failure is an `httpx2.TransportError` (TypeScript: a `TypeError` of `fetch`, "from another realm" or a
 `DOMException` timeout or abort), so the last case of the group plays three kinds of it; `FadenstackHttpsRequiredError` is a
 `ValueError` (TypeScript: a `TypeError`), as `errors.py` says.
 
-Added for the port, on `FadenstackTransport` in the client's place: the two cases of the transport's refusals.
+Added for the port, on `FadenstackTransport` beside the client: the two cases of the transport's refusals.
 """
 
 import httpx2
 import pytest
 
 from fadenstack.client.auth.tokens import login_with_password
+from fadenstack.client.client import FadenstackClient
 from fadenstack.client.endpoints.endpoint_errors import EndpointUnreachableError
 from fadenstack.client.errors import (
     FadenstackApiError,
@@ -128,6 +126,19 @@ async def test_a_network_failure_of_any_kind_and_a_transports_own_timeout_or_abo
 
 def test_an_endpoints_unreachable_is_also_the_servers_kind() -> None:
     assert isinstance(EndpointUnreachableError("x"), FadenstackUnreachableError)
+
+
+def test_the_client_transport_refuses_plain_http_with_the_typed_error_still_a_bad_argument() -> None:
+    with pytest.raises(FadenstackHttpsRequiredError) as raised:
+        FadenstackClient(server_url="http://ai.example.test", agent="a")
+    assert isinstance(raised.value, ValueError)
+
+
+@pytest.mark.parametrize("server_url", ["not a url", "ftp://faden.test"])
+def test_a_url_that_does_not_parse_or_another_scheme_stays_a_plain_bad_argument(server_url: str) -> None:
+    with pytest.raises(ValueError, match=r"is not a URL|must be an http\(s\) URL") as raised:
+        FadenstackClient(server_url=server_url, agent="a")
+    assert not isinstance(raised.value, FadenstackHttpsRequiredError)
 
 
 # -- added for the port: the transport's refusals --------------------------------------------------------

@@ -277,7 +277,7 @@ class AgentTokenProvider:
         each other across contexts that share the store (several processes or tasks): `InProcessLocks` by default (the
         platform's `navigator.locks` of TypeScript); None for none.
         """
-        base = require_secure_url(api_url, "apiUrl", allow_insecure_http)
+        base = require_secure_url(api_url, "api_url", allow_insecure_http)
         self._api_url = base if base.path.endswith("/") else base.copy_with(path=f"{base.path}/")
         self.agent = agent
         self._store: TokenStore = store if store is not None else MemoryTokenStore()
@@ -293,7 +293,7 @@ class AgentTokenProvider:
     @staticmethod
     def store_key(api_url: str | httpx2.URL, agent: str) -> str:
         """The key a sign-in is kept under: the backend and the agent. TypeScript: `storeKey`."""
-        text = str(absolute_url(api_url, "apiUrl"))
+        text = str(absolute_url(api_url, "api_url"))
         base = text if text.endswith("/") else f"{text}/"
         return f"{base}|{agent}"
 
@@ -495,7 +495,7 @@ async def login_with_password(
     """The user's login token from their e-mail and password (`POST /api/auth/jwt/login`), to sign in to agents with. Keep it
     only as long as the sign-in takes. `allow_insecure_http`: allow `http://` to another machine (a development server); off:
     the password goes over https only. TypeScript: `loginWithPassword` (`PasswordLoginOptions`)."""
-    base = require_secure_url(api_url, "apiUrl", allow_insecure_http)
+    base = require_secure_url(api_url, "api_url", allow_insecure_http)
     url = (base if base.path.endswith("/") else base.copy_with(path=f"{base.path}/")).join("api/auth/jwt/login")
     # PARITY: .NET's `PasswordLogin` gives the request a 30 s limit; TypeScript sets none (only the caller's signal), and so
     # does this port: cancel the task to give up sooner.

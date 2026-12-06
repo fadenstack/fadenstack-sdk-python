@@ -1,13 +1,10 @@
 """Sign-in, and the tokens' renewal. TypeScript: `test/auth.test.ts`.
 
-Not yet ported (they need `FadenstackClient`, `createAgent` and `listModels`): in `sign-in`, `creates the agent from the app's
-definition for someone with agents:create, then signs in to it`, `never sends the browser's cookies: a console session must not
-act instead of the app's user` and `requires a sign-in before the first request`; the whole group `tokens` (every case reads
-the agent's profile through the client), and in `plain http` the case `sends no password, login or token to another machine
-over plain http` (it also tries `createAgent` and `listModels`).
+Added for the port, on `FadenstackTransport` beside the client: the group `tokens` as `test_*_through_the_transport` (the client's
+own are the same cases without that ending), and the plain-http refusals of the provider and the login.
 
-Added for the port, on `FadenstackTransport` in the client's place: the group `tokens` as `test_*_through_the_transport`, and
-the plain-http refusals of the provider and the login.
+Adaptations: `never sends the browser's cookies` plays a server that sets a cookie on every answer, and checks that no later
+request carries one (TypeScript checks `credentials: "omit"` on each `fetch`, which `httpx2` has no counterpart of).
 """
 
 import asyncio
@@ -23,6 +20,7 @@ from fadenstack.client.auth.tokens import (
     TokenStore,
     login_with_password,
 )
+from fadenstack.client.client import FadenstackClient
 from fadenstack.client.errors import (
     FadenstackApiError,
     FadenstackError,
@@ -32,7 +30,9 @@ from fadenstack.client.errors import (
     FadenstackUnreachableError,
 )
 from fadenstack.client.http.transport import FadenstackTransport
+from fadenstack.client.resources.agent_setup import create_agent, list_models
 from fadenstack.testing import FakeGateway, FakeUser
+from fadenstack.testing.fake_gateway import FakeCreatedAgent
 
 from .clock import Clock, answering, failing, text_response
 
@@ -45,6 +45,7 @@ class Setup:
     tokens: AgentTokenProvider
     store: TokenStore
     clock: Clock
+    client: FadenstackClient
 
 
 def setup(**options: object) -> Setup:
@@ -55,7 +56,8 @@ def setup(**options: object) -> Setup:
     tokens = AgentTokenProvider(
         api_url=gateway.server_url, agent="test-agent", store=store, transport=gateway.transport, now=clock.now
     )
-    return Setup(gateway, tokens, store, clock)
+    client = FadenstackClient(server_url=gateway.server_url, agent="test-agent", credentials=tokens, transport=gateway.transport)
+    return Setup(gateway, tokens, store, clock, client)
 
 
 async def login(gateway: FakeGateway, email: str = "user@example.com", password: str = "secret") -> str:  # noqa: S107
@@ -104,11 +106,141 @@ async def test_says_there_is_no_such_agent_404_apart_from_no_access_403() -> Non
     assert await s.tokens.is_signed_in() is False
 
 
+async def test_creates_the_agent_from_the_apps_definition_for_someone_with_agents_create_then_signs_in_to_it() -> None:
+    s = setup(
+        agents=[],
+        users=[
+            FakeUser(email="admin@example.com", password="p", creates_agents=True, agents=[]),
+            FakeUser(email="u@x", password="p"),
+        ],
+    )
+    gateway = s.gateway
+    definition = {
+        "slug": "test-agent",
+        "name": "Test agent",
+        "version": {"host_tool_contract": [{"name": "read_page", "risk": "read"}]},
+    }
+
+    user = await login(gateway, "u@x", "p")
+    with pytest.raises(FadenstackPermissionError):
+        await create_agent(api_url=gateway.server_url, login_token=user, definition=definition, transport=gateway.transport)
+
+    admin = await login(gateway, "admin@example.com", "p")
+    assert await list_models(server_url=gateway.server_url, login_token=admin, transport=gateway.transport) == ["fake-model"]
+    created = await create_agent(
+        api_url=gateway.server_url, login_token=admin, definition=definition, transport=gateway.transport
+    )
+    assert (created.slug, created.status) == ("test-agent", "draft")
+    assert gateway.created_agents == [FakeCreatedAgent(slug="test-agent", by="admin@example.com", body=definition)]
+    await s.tokens.sign_in(admin)
+    assert await s.tokens.is_signed_in() is True
+    with pytest.raises(FadenstackApiError) as again:
+        await create_agent(api_url=gateway.server_url, login_token=admin, definition=definition, transport=gateway.transport)
+    assert again.value.status == 409
+
+
+async def test_never_sends_the_browsers_cookies_a_console_session_must_not_act_instead_of_the_apps_user() -> None:
+    gateway = FakeGateway(users=[FakeUser(email="user@example.com", password="secret", creates_agents=True)])
+    seen: list[tuple[str, str | None]] = []
+
+    async def console(request: httpx2.Request) -> httpx2.Response:
+        seen.append((request.url.path, request.headers.get("cookie")))
+        response = await gateway.handle(request)
+        response.headers["set-cookie"] = "console=session; Path=/"  # a console session the answer tries to start
+        return response
+
+    transport = httpx2.MockTransport(console)
+    client, tokens = FadenstackClient.for_agent(server_url=gateway.server_url, agent="test-agent", transport=transport)
+    token = await login_with_password(
+        api_url=gateway.server_url, email="user@example.com", password="secret", transport=transport
+    )
+    await list_models(server_url=gateway.server_url, login_token=token, transport=transport)
+    await create_agent(
+        api_url=gateway.server_url, login_token=token, definition={"slug": "other-agent", "name": "Other"}, transport=transport
+    )
+    await tokens.sign_in(token)
+    assert client.agent is not None
+    await client.agent.get_profile()
+    await client.agent.get_profile()
+    assert [path for path, _ in seen] == [
+        "/api/auth/jwt/login",
+        "/v1/models",
+        "/api/agents",
+        "/api/agent-tokens",
+        "/v1/agents/test-agent/profile",
+        "/v1/agents/test-agent/profile",
+    ]
+    assert all(cookie is None for _, cookie in seen)
+
+
 async def test_is_refused_without_a_grant() -> None:
     s = setup(users=[FakeUser(email="u@x", password="p", agents=[])])
     token = await login(s.gateway, "u@x", "p")
     with pytest.raises(FadenstackPermissionError):
         await s.tokens.sign_in(token)
+
+
+async def test_requires_a_sign_in_before_the_first_request() -> None:
+    s = setup()
+    assert s.client.agent is not None
+    with pytest.raises(FadenstackSignInRequiredError):
+        await s.client.agent.get_profile()
+
+
+# -- tokens ------------------------------------------------------------------------------------------------
+
+
+async def signed_in_client(**options: object) -> Setup:
+    s = setup(**options)
+    await s.tokens.sign_in(await login(s.gateway))
+    return s
+
+
+async def client_profile(s: Setup) -> str:
+    assert s.client.agent is not None
+    return (await s.client.agent.get_profile()).slug
+
+
+async def test_renews_the_access_token_before_it_expires_with_one_refresh_for_every_caller() -> None:
+    s = await signed_in_client(access_ttl=timedelta(seconds=60))
+    s.clock.tick(45_000)  # within 30 s of the end
+    await asyncio.gather(client_profile(s), client_profile(s), client_profile(s))
+    assert refreshes(s) == 1
+
+
+@pytest.mark.parametrize(("ttl", "before", "after"), [(300, 260_000, 275_000), (120, 80_000, 95_000)])
+async def test_refreshes_from_expires_in_and_assumes_no_lifetime(ttl: int, before: int, after: int) -> None:
+    s = await signed_in_client(access_ttl=timedelta(seconds=ttl))
+    s.clock.tick(before)  # more than 30 s before the end
+    await client_profile(s)
+    assert refreshes(s) == 0
+    s.clock.tick(after - before)  # within 30 s of the end
+    await client_profile(s)
+    assert refreshes(s) == 1
+
+
+async def test_retries_once_with_a_fresh_token_when_the_server_refuses_the_token_401() -> None:
+    s = await signed_in_client()
+    s.gateway.expire_access_tokens()
+    assert await client_profile(s) == "test-agent"
+    assert refreshes(s) == 1
+
+
+async def test_ends_the_sign_in_on_this_device_when_the_server_revoked_it() -> None:
+    s = await signed_in_client()
+    s.gateway.revoke()
+    s.gateway.expire_access_tokens()
+    with pytest.raises(FadenstackSignInRequiredError):
+        await client_profile(s)
+    assert await s.tokens.is_signed_in() is False
+    assert await s.store.load(AgentTokenProvider.store_key(s.gateway.server_url, "test-agent")) is None
+
+
+async def test_asks_for_a_new_sign_in_once_the_refresh_token_expired() -> None:
+    s = await signed_in_client(access_ttl=timedelta(seconds=60), refresh_ttl=timedelta(seconds=120))
+    s.clock.tick(121_000)
+    with pytest.raises(FadenstackSignInRequiredError):
+        await client_profile(s)
 
 
 # -- tokens: the same rules, through the transport instead of the client ---------------------------------
@@ -196,7 +328,7 @@ def never() -> httpx2.MockTransport:
     return failing(RuntimeError("nothing may be sent"))
 
 
-async def test_sends_no_password_or_login_to_another_machine_over_plain_http() -> None:
+async def test_sends_no_password_login_or_token_to_another_machine_over_plain_http() -> None:
     sent: list[httpx2.Request] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -208,6 +340,15 @@ async def test_sends_no_password_or_login_to_another_machine_over_plain_http() -
         AgentTokenProvider(api_url="http://faden.lan", agent="a", transport=transport)
     with pytest.raises(FadenstackHttpsRequiredError, match="https"):
         await login_with_password(api_url="http://faden.lan", email="user@example.com", password="secret", transport=transport)
+    with pytest.raises(FadenstackHttpsRequiredError, match="https"):
+        await list_models(server_url="http://faden.lan", login_token="t", transport=transport)
+    with pytest.raises(FadenstackHttpsRequiredError, match="https"):
+        await create_agent(
+            api_url="http://faden.lan",
+            login_token="t",
+            definition={"slug": "a", "name": "A"},
+            transport=transport,
+        )
     assert sent == []
 
 

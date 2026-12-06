@@ -3,9 +3,6 @@ wherever it points. A redirect is a typed error that names where it pointed, and
 Real sockets and the platform's client: another port is another origin. TypeScript:
 `test/redirect.test.ts`.
 
-Not yet ported (they need `FadenstackClient`, its chat client and `createAgent`): `is refused for an API call`, `is refused for
-a chat, whose text never goes elsewhere` and `is refused for creating an agent`.
-
 `redirectOpaque.test.ts` is not ported: a browser's `fetch` answers `redirect: "manual"` with an opaque redirect (type
 `opaqueredirect`, status 0, no headers), and `httpx2` has no such answer, so `redirect_error` reads a 3xx only.
 """
@@ -19,8 +16,11 @@ from urllib.parse import urljoin, urlsplit
 import pytest
 
 from fadenstack.client.auth.pairing import AgentPairing, PairingClient
-from fadenstack.client.auth.tokens import AgentTokenProvider, MemoryTokenStore, TokenSet, login_with_password
+from fadenstack.client.auth.tokens import AgentTokenProvider, MemoryTokenStore, StaticTokenProvider, TokenSet, login_with_password
+from fadenstack.client.chat.types import UserMessage
+from fadenstack.client.client import FadenstackClient
 from fadenstack.client.errors import FadenstackApiError
+from fadenstack.client.resources.agent_setup import create_agent
 
 Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
@@ -90,6 +90,28 @@ async def refused(s: Servers, work: Callable[[], Awaitable[object]]) -> None:
     assert s.reached_elsewhere == []  # nothing was sent there
 
 
+def docs_client(s: Servers) -> FadenstackClient:
+    return FadenstackClient(
+        server_url=s.server_url, agent="docs-assistant", credentials=StaticTokenProvider("SECRET-TOKEN"), allow_insecure_http=True
+    )
+
+
+async def test_is_refused_for_an_api_call(servers: Servers) -> None:
+    client = docs_client(servers)
+    assert client.agent is not None
+    await refused(servers, client.agent.get_profile)
+
+
+async def test_is_refused_for_a_chat_whose_text_never_goes_elsewhere(servers: Servers) -> None:
+    client = docs_client(servers)
+
+    async def chat() -> None:
+        async for _ in client.chat.stream([UserMessage(role="user", content="SECRET plan")]):
+            pass  # reading
+
+    await refused(servers, chat)
+
+
 async def test_is_refused_for_a_renewal_whose_refresh_token_never_goes_elsewhere_and_the_sign_in_is_kept(
     servers: Servers,
 ) -> None:
@@ -121,6 +143,13 @@ async def test_is_refused_for_a_password_login_whose_password_never_goes_elsewhe
     await refused(
         servers,
         lambda: login_with_password(api_url=servers.server_url, email="anna@example.com", password="SECRET-PASSWORD"),
+    )
+
+
+async def test_is_refused_for_creating_an_agent(servers: Servers) -> None:
+    await refused(
+        servers,
+        lambda: create_agent(api_url=servers.server_url, login_token="SECRET-LOGIN", definition={"name": "Docs"}),
     )
 
 

@@ -303,6 +303,12 @@ def _parse_date(text: str) -> datetime | None:
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
+def grant_date(v: object) -> datetime:
+    """The server's time text as an aware UTC `datetime`, or a `FadenstackError`. Not in TypeScript, which keeps the server's
+    text (`signedInAt`); the Python value is a `datetime` (PORTING.md section 4)."""
+    return _date(v)
+
+
 def _nullable_date(v: object) -> datetime | None:
     return None if v is None else _date(v)
 
