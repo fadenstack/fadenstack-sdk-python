@@ -1,0 +1,45 @@
+[project]
+site_name = "Fadenstack Python SDK"
+docs_dir = "docs"
+nav = [
+  { "Overview" = "index.md" },
+  { "Build an agent" = "agent.md" },
+  { "Connecting an agent" = "connecting.md" },
+  { "Standalone mode" = "standalone.md" },
+  { "Machine policy" = "machine-policy.md" },
+  { "Tools and approvals" = "tools.md" },
+  { "Approvals" = "approvals.md" },
+  { "Server-held grants and Bypass" = "server-grants.md" },
+  { "Stop everything and the off-switch" = "stop-everything.md" },
+  { "Host commands and central policy" = "host-commands.md" },
+  { "Central policy for native hosts" = "host-policy.md" },
+  { "Local MCP servers" = "local-mcp.md" },
+  { "Local tools" = "local-tools.md" },
+  { "Skills" = "skills.md" },
+  { "Pictures and web search" = "web-search.md" },
+  { "Outcomes and errors" = "outcomes.md" },
+  { "Sessions on the device" = "sessions.md" },
+  { "Data on the device" = "data-on-device.md" },
+  { "Record of tool calls" = "audit-log.md" },
+  { "The chat panel" = "chat-panel.md" },
+  { "Marking AI-generated content" = "provenance.md" },
+  { "Testing without a server" = "testing.md" },
+  { "Plain chat completions" = "plain-api.md" },
+  { "Hosting" = "hosting.md" },
+  { "Extending" = "extending.md" },
+  { "Interop" = "interop.md" },
+  { "Libraries" = "libraries.md" },
+  { "Samples" = "samples.md" },
+  { "Parity with the TypeScript and .NET SDKs" = "parity.md" },
+]
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight = {}
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
