@@ -8,7 +8,7 @@ PARITY: a few .NET names would collide with a name here and are exported under a
 `program_pin` carry an `mcp` in their name (`mcp_display_address`, `validate_server`, `compare_program`). The modules
 themselves (`fadenstack.mcp.scan_matching`, ...) keep .NET's names.
 
-Needs the optional extra `mcp` (`pip install "fadenstack[mcp]"`): importing this package without it raises an `ImportError`.
+Needs the optional extra `mcp` (`pip install "fadenstack-sdk[mcp]"`): importing this package without it raises an `ImportError`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from __future__ import annotations
 from importlib.util import find_spec
 
 if find_spec("mcp") is None:  # pragma: no cover - the extra is installed in the test environment
-    raise ImportError('fadenstack.mcp needs the optional extra "mcp": pip install "fadenstack[mcp]".')
+    raise ImportError('fadenstack.mcp needs the optional extra "mcp": pip install "fadenstack-sdk[mcp]".')
 
 from fadenstack.mcp.errors import (
     McpConfigError,

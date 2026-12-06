@@ -23,14 +23,13 @@ classifiers = [
 dependencies = [
   "pydantic>=2.7",
   "httpx2>=2.12",
-  "platformdirs>=4.2",
   "cryptography>=43",
   "secretstorage>=3.3; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.2,<3"]
-provenance = ["c2pa-python>=0.39", "rfc3161-client>=1.0.3"]
+provenance = []
 maf = ["agent-framework-core>=1.26"]
 testing = []
 
@@ -86,7 +85,7 @@ ignore = [
 known-first-party = ["fadenstack"]
 
 [tool.pyright]
-include = ["src", "tests", "tools"]
+include = ["src", "tests", "tools", "samples"]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false

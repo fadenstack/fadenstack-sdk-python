@@ -33,8 +33,8 @@ addresses (an entry of `endpoints` with another scheme never matches).
 PARITY: `audit_retention_days` and the `chatRetention` limits take a JSON number with no fraction (`90.0`) as the whole number
 (TypeScript's `Number.isInteger`); .NET's `TryGetInt32` refuses it.
 
-Not yet ported: the builder's `use_machine_policy` and what enforces the policy in it (`AgentBuilder`), and the tests of the
-TypeScript file's section "enforced in the SDK", which run an agent.
+The builder's `use_machine_policy` applies it (`AgentBuilder`); the TypeScript file's section "enforced in the SDK" is in
+`tests/agents/test_machine_policy_agent.py`.
 """
 
 from __future__ import annotations
