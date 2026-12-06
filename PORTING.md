@@ -1,0 +1,82 @@
+# Porting to Python
+
+This SDK is the Fadenstack TypeScript SDK in Python, with the .NET SDK's behaviour where a desktop or server differs from
+a browser. Keeping the three the same is what keeps them maintainable, so these rules are strict. The plan behind them is
+`sdk/54-python-sdk-plan.md` in the maintainers' planning repository (rules M1 to M11).
+
+## 1. Where a file goes
+
+- One Python module per TypeScript source file, same folder, name in `snake_case`:
+  `packages/client/src/endpoints/endpointCheck.ts` → `src/fadenstack/client/endpoints/endpoint_check.py`;
+  `packages/agents/src/approvalFloor.ts` → `src/fadenstack/agents/approval_floor.py`.
+- A package's `__init__.py` exports what the TypeScript package's `index.ts` exports, under the Python names (§3), and
+  lists them in `__all__`.
+- Where TypeScript does what a browser does (IndexedDB, WebCrypto, `chrome.storage`, no programs started), port the
+  .NET SDK's file instead, with its folders, file names and formats (sdk/54 §3.2 lists them).
+- Tests: `packages/client/test/routeTemplate.test.ts` → `tests/client/test_route_template.py`.
+
+## 2. What a module looks like
+
+- The module docstring says what the module is and names its sources: `TypeScript: @fadenstack/client errors.ts. .NET:
+  Fadenstack.Client/Errors.cs.` (the .NET name as the TypeScript comments give it).
+- Keep the TypeScript JSDoc text as the docstring, sentence for sentence, in British English. Where the Python name
+  differs from TypeScript's, add `TypeScript: name.`; keep the `.NET: Name` references the TypeScript comments carry.
+- Keep every OWASP ASVS reference and every limit (sizes, counts, timeouts) exactly as in TypeScript.
+- `from __future__ import annotations` at the top; `__all__` lists the public names.
+- `src/fadenstack/client/errors.py`, `governance.py` and `http/route_template.py` are the reference ports.
+
+## 3. Names
+
+| Kind | TypeScript | Python |
+| --- | --- | --- |
+| Types, classes, errors | `AgentBuilder`, `FadenstackApiError` | the same |
+| Functions, methods, fields | `startSession`, `retryAfterMs` | `start_session`, `retry_after` (see durations) |
+| Constants | `ErrorCodes.imagesDisabled` | `ErrorCodes.IMAGES_DISABLED` |
+| Interfaces | `TokenStore` | `TokenStore` as a `typing.Protocol` |
+| String unions | `"read" \| "write"` | a `StrEnum` with the same values (`ToolClass.READ = "read"`), or `str` where TypeScript keeps it open |
+| Options objects | `forAgent({ serverUrl, agent })` | keyword-only parameters: `for_agent(*, server_url, agent)` |
+| A Python keyword | `from`, `class` | `from_`, `class_` |
+| A builtin's name | `type`, `id`, `format` | kept (`type`, `id`): they are the wire's names |
+
+## 4. Types
+
+- **Wire models** (JSON the server sends or takes): pydantic v2 `BaseModel` with
+  `model_config = ConfigDict(extra="allow", populate_by_name=True)`. Fields in `snake_case`; an `alias` only where the
+  wire's name is not `snake_case`. Unknown fields are kept, as the other SDKs keep them.
+- **SDK values**: `@dataclass(frozen=True, slots=True)`; optional TypeScript fields become fields with a default of None.
+- **Durations**: `datetime.timedelta`, named without the unit (`retryAfterMs` → `retry_after`). **Points in time**: aware
+  `datetime` in UTC.
+- **Bytes**: `bytes` where TypeScript has `Uint8Array`.
+- The package passes `pyright --strict`: no `Any` leaking out of a public signature, `cast` after a runtime check.
+
+## 5. Async and I/O
+
+- What returns a `Promise` in TypeScript is `async def` in Python, under the same name. Streams are async iterators.
+- No `signal` parameters: Python cancels the task (`asyncio.CancelledError`). TypeScript `isAbortError` →
+  `is_cancelled_error`.
+- TypeScript's `fetch` option → `transport: httpx2.AsyncBaseTransport | None = None`. The SDK builds its own
+  `httpx2.AsyncClient` around it, so timeouts, redirects and headers stay the SDK's. Tests pass an `httpx2.MockTransport`.
+- A failed request: `httpx2.TransportError` is unreachable (`is_network_failure`); anything else from the app's own
+  transport is `host_transport_error(...)`, as TypeScript's `hostFetchError`.
+- Listeners: a method that registers a callback and returns a function that removes it, as in TypeScript.
+
+## 6. Texts and logs
+
+- Every sentence a person or a log can see (notices, refusals, error messages, log templates) is the TypeScript string,
+  byte for byte. A browser word that has no meaning here is the one exception, and the docstring says so (`fetch` →
+  `transport`).
+- Log events keep TypeScript's category, numeric id, name and level (`defineLog(...)` in `log.ts` files).
+
+## 7. Tests
+
+- Port the TypeScript test file case for case. `it("keeps plain words")` → `def test_keeps_plain_words()`; `it.each` →
+  `pytest.mark.parametrize` with the same cases. Keep the file's opening comment as the module docstring.
+- A case that needs a part not ported yet stays out, and the module docstring lists it under "Not yet ported", with what
+  it needs.
+- Before handing over: `uv run ruff check src tests`, `uv run ruff format --check src tests`, `uv run pyright` (0 errors)
+  and `uv run pytest` all pass.
+
+## 8. When TypeScript and .NET differ
+
+Port TypeScript. If the difference is in behaviour, not in platform (a different limit, a different refusal), do not
+choose: write it down in the hand-over and leave a `# PARITY:` comment at the place.

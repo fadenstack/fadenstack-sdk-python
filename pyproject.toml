@@ -1,0 +1,99 @@
+[project]
+name = "fadenstack-sdk"
+dynamic = ["version"]
+description = "The Fadenstack SDK for Python: the server connection, the governed agent runtime, MCP, skills and content provenance"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+authors = [{ name = "Emagin8 UG (haftungsbeschränkt)", email = "support@fadenstack.com" }]
+keywords = ["fadenstack", "ai", "llm", "agents", "governance", "openai-compatible"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+]
+dependencies = [
+  "pydantic>=2.7",
+  "httpx2>=2.12",
+  "platformdirs>=4.2",
+  "keyring>=25; sys_platform != 'win32'",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.2,<3"]
+provenance = ["c2pa-python>=0.39", "rfc3161-client>=1.0.3", "cryptography>=43"]
+maf = ["agent-framework-core>=1.26"]
+testing = []
+
+[project.urls]
+Homepage = "https://developers.fadenstack.com/sdk/python/"
+Repository = "https://github.com/fadenstack/fadenstack-sdk-python"
+Issues = "https://github.com/fadenstack/fadenstack-sdk-python/issues"
+Changelog = "https://github.com/fadenstack/fadenstack-sdk-python/blob/main/CHANGELOG.md"
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/fadenstack/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fadenstack"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/fadenstack", "tests", "contracts", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=1.0",
+  "ruff>=0.8",
+  "pyright>=1.1.390",
+  "ag-ui-protocol>=1.0",
+]
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ASYNC", "PT", "N", "S", "C4", "PIE", "RET", "PL"]
+ignore = [
+  "PLR0911",  # many returns: ports keep the TypeScript structure
+  "PLR0912",
+  "PLR0913",
+  "PLR2004",  # status codes and limits are named in the docstring, as in the other SDKs
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "PLR2004", "N802"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["fadenstack"]
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+reportMissingTypeStubs = false
+
+[[tool.pyright.executionEnvironments]]
+root = "tests"
+reportPrivateUsage = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error"]
+addopts = "--strict-markers"
