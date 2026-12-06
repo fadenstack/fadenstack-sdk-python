@@ -2,7 +2,7 @@
 
 This page covers the samples in the SDK's repository: a console agent that talks to a server or to the person's own model, a script that runs on the person's own model, a script that checks an SDK setup against a server, and the same script run against the fake server. The repository has no chat panel, so the samples are consoles; [Build an agent](agent.md) has the code to start from.
 
-The package is in development and not released, so run the samples from a checkout of the repository's root with Python 3.11 or later and [uv](https://docs.astral.sh/uv/), after `uv sync --all-extras`. Every command below is run from the repository's root.
+The samples are not part of the package: run them from a checkout of the repository's root with Python 3.11 or later and [uv](https://docs.astral.sh/uv/), after `uv sync --all-extras`. Every command below is run from the repository's root.
 
 Where the samples keep things: as in a real app, the SDK keeps its sign-in, sessions, approvals, the record of tool calls and the marking records in the person's own per-user data folder: `%LOCALAPPDATA%\Fadenstack` on Windows, `~/Library/Application Support/Fadenstack` on macOS, `$XDG_DATA_HOME/Fadenstack` (or `~/.local/share/Fadenstack`) on Linux. Standalone, the person's files are in its `users/standalone` folder. `console.py` and `standalone/main.py` write there. The checks keep out of it: `livecheck.py` keeps everything in memory and its folders in a temporary one, `livecheck_phases.py` keeps everything in its `--data` folder, and `standalone/main.py --demo` uses a temporary folder. An app does not do that.
 

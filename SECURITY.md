@@ -36,17 +36,14 @@ keep the details to yourself until that release is out.
 
 Security fixes go into the latest release. Update the `fadenstack-sdk` package to it.
 
-The SDK is in development and has not been released yet, so no version receives security fixes at present.
-
 | Version | Security fixes |
 | --- | --- |
-| in development, not released | No release to fix |
+| 0.3.2rc1 (latest, a pre-release) | Yes |
 
 ## Scope
 
-This policy covers this repository and the `fadenstack-sdk` package that will be released from it on PyPI. A problem in
-the server is reported the same way; its policy is in
-[fadenstack/fadenstack](https://github.com/fadenstack/fadenstack/security/policy).
+This policy covers this repository and the `fadenstack-sdk` package released from it on PyPI. A problem in the server
+is reported the same way; its policy is in [fadenstack/fadenstack](https://github.com/fadenstack/fadenstack/security/policy).
 
 Our policy page on the website says the same: <https://fadenstack.com/security/#report>. The machine-readable
 contact is <https://fadenstack.com/.well-known/security.txt>.

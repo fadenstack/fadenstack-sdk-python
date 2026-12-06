@@ -1,7 +1,6 @@
 # Releasing
 
-**The SDK has not been released: nothing is on PyPI, and the first release waits for the maintainers' go.** The workflow
-`.github/workflows/release.yml` is written and does what is described here; it has not run on a tag yet.
+The workflow `.github/workflows/release.yml` does what is described here.
 
 A tag publishes a release. The workflow checks that the tag names the package's version (`src/fadenstack/_version.py`), runs
 the lint, the format check, the type check and the tests, and builds the wheel and the source distribution once with uv
@@ -78,5 +77,5 @@ publisher. These steps are for the maintainers.
     uv build
     ```
 
-6. Check the text of the release: `CHANGELOG.md` has a section for the version, and `README.md` no longer says the package is
-   not released.
+6. Check the text of the release: `CHANGELOG.md` has a section for the version, and `README.md`, `SECURITY.md`,
+   `docs/index.md` and `docs/parity.md` name it.

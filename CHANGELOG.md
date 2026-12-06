@@ -4,9 +4,18 @@ All notable changes to the Fadenstack Python SDK (the `fadenstack-sdk` package).
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/):
 before 1.0, a minor version may break the API, and this file says where it does.
 
-## [Unreleased]
+## [0.3.2rc1] - 2026-12-06
 
-The package is in development and has not been released. What it holds today:
+The first published version of the Python SDK: a pre-release, built against Fadenstack server 0.7.1 and 0.7.2. Install it by
+its version (`pip install fadenstack-sdk==0.3.2rc1`). Names and behaviour may still change before 0.3.2.
+
+### Security fixes
+
+None: this is the first published version.
+
+### New
+
+The package's modules:
 
 - `fadenstack.client`: the connection to a Fadenstack server (`FadenstackClient`), sign-in with a password or by pairing,
   agent tokens and their stores, the chat client, the connection to your own model endpoint (`ModelEndpoint`, `EndpointCheck`),
@@ -22,4 +31,23 @@ The package is in development and has not been released. What it holds today:
 - `fadenstack.provenance`: content marking, with the device's own signing in standalone mode.
 - `fadenstack.maf`: the bridge to the Microsoft Agent Framework (`as_maf_agent`; needs the `maf` extra).
 - `fadenstack.testing`: a fake Fadenstack server and a fake model endpoint, for tests.
-- `samples/`: a console agent, a script on your own model, and a live check with the fake it runs against.
+- `samples/`: a console agent, a script on your own model, a short live check with the fake it runs against, and the .NET
+  SDK's 32 live checks in phases (`livecheck_phases.py`).
+
+### Fixed
+
+None: this is the first published version.
+
+### Known limitations
+
+- A pre-release: names and behaviour may still change before 0.3.2.
+- There is no UI package. The chat panel, the connection wizard, the Tools page, the skill editor and the settings controls of
+  the other SDKs are not in it: an app draws its own over the same calls. [docs/parity.md](docs/parity.md) lists every feature
+  the Python SDK does not have yet.
+- No option to trust one more certificate authority (the .NET SDK's `TrustedCaCertificate`). The SDK trusts the operating
+  system's certificates; for a server whose authority is not installed there, pass an `httpx2` transport that trusts it
+  (`transport=`), as `samples/livecheck_phases.py` does with `--ca`.
+- The key store on macOS (the login keychain) is not yet tested on a Mac.
+
+Report a vulnerability to security@fadenstack.com, never in a public issue. Help: <https://fadenstack.com/support/> (German:
+<https://fadenstack.com/de/support/>).

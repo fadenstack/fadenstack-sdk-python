@@ -1,6 +1,6 @@
 # Samples
 
-Open source (Apache-2.0): the SDK's showcase. The package is in development and not released, so run the samples from a
+Open source (Apache-2.0): the SDK's showcase. The samples are not part of the package: run them from a
 checkout of this repository, after `uv sync --all-extras`. Every command below is run from the repository's root.
 
 | Sample | What it shows |
