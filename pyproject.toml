@@ -25,7 +25,7 @@ dependencies = [
   "httpx2>=2.12",
   "platformdirs>=4.2",
   "cryptography>=43",
-  "keyring>=25; sys_platform != 'win32'",
+  "secretstorage>=3.3; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]

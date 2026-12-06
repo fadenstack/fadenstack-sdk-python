@@ -62,7 +62,7 @@ def test_the_default_is_dpapi_on_windows_and_owner_only_files_elsewhere() -> Non
     assert isinstance(default_protector(), expected)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere it would touch the real Keychain or keyring")
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere it would touch the real Keychain or Secret Service")
 def test_use_os_key_store_makes_the_factorys_protector_the_default_when_it_works(tmp_path: Path) -> None:
     assert use_os_key_store(data_root=tmp_path)
     assert isinstance(default_protector(), DpapiSecretProtector)
