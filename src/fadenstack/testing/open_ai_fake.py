@@ -62,6 +62,11 @@ class OpenAiFakeRequest:
         return self.headers.get(name.lower())
 
 
+def _finish_reason(answer: FakeOpenAiAnswer, calls: tuple[FakeOpenAiToolCall, ...]) -> str:
+    """`answer.finishReason ?? (calls ? "tool_calls" : "stop")`: an empty reason is a reason (a stream that ends without one)."""
+    return answer.finish_reason if answer.finish_reason is not None else ("tool_calls" if calls else "stop")
+
+
 def _usage() -> dict[str, int]:
     return {"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14}
 
@@ -200,7 +205,7 @@ class OpenAiFake:
                         {
                             "index": 0,
                             "message": message,
-                            "finish_reason": answer.finish_reason or ("tool_calls" if calls else "stop"),
+                            "finish_reason": _finish_reason(answer, calls),
                         }
                     ],
                     "usage": _usage(),
@@ -255,7 +260,7 @@ class OpenAiFake:
 
             chunk({"tool_calls": [call(c.id, c.name, c.arguments[:half])]})
             chunk({"tool_calls": [call(None, None, c.arguments[half:])]})
-        chunk({}, answer.finish_reason or ("tool_calls" if calls else "stop"))
+        chunk({}, _finish_reason(answer, calls))
         if usage:
             final: dict[str, Any] = {
                 "id": "chatcmpl-1",

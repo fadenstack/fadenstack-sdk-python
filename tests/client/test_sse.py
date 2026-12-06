@@ -6,7 +6,7 @@ cancelled (`test_stops_when_the_task_is_cancelled`, and the body is closed).
 Added for the port (TypeScript tests them through `streamTimeout.test.ts`, ported as `test_stream_timeout.py`, and
 `endpointClient.test.ts`): the idle timeout and the three limits, on `read_sse` alone.
 
-Not yet ported: the limit cases of `endpointClient.test.ts` (need `DirectChatClient`).
+The limit cases of `endpointClient.test.ts` are in `test_endpoint_client.py`.
 """
 
 import asyncio

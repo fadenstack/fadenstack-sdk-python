@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+import socket
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -67,3 +68,20 @@ def body_of(request: httpx2.Request) -> dict[str, Any]:
 
 
 AsyncAnswer = Callable[[httpx2.Request], Awaitable[httpx2.Response]]
+
+
+def resolving(table: Mapping[str, Sequence[str]]) -> Callable[[str], Awaitable[Sequence[str]]]:
+    """A resolver for a test (.NET: `ModelEndpoint.Resolve`): the addresses of the names in `table`, and a failed lookup for any
+    other name. No test reaches real DNS."""
+
+    async def resolve(host: str) -> Sequence[str]:
+        if host not in table:
+            raise socket.gaierror(socket.EAI_NONAME, f"{host} does not resolve")
+        return table[host]
+
+    return resolve
+
+
+async def never_resolves(host: str) -> Sequence[str]:
+    """A resolver that fails the test when asked: a literal address, `localhost` and a key's host are never resolved."""
+    raise AssertionError(f"{host} was resolved")

@@ -1,13 +1,22 @@
 """Where an address points, for the plain-http rule (D3): this device, a private network, or anywhere else. TypeScript:
-`@fadenstack/client` `endpoints/hostScope.ts`. .NET: `NetworkAddress`."""
+`@fadenstack/client` `endpoints/hostScope.ts`. .NET: `NetworkAddress`.
+
+A desktop resolves names, so this follows .NET's `NetworkAddress.OfHostAsync` and not TypeScript's `hostScope`, which cannot
+resolve a name in a browser and sorts it by how it is written (PORTING.md section 1). The resolver is a parameter, so a test
+or a host with its own resolver never reaches real DNS; the default asks the event loop (`loop.getaddrinfo`, which runs in a
+thread), so a lookup never blocks the loop.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import re
+import socket
+from collections.abc import Awaitable, Callable, Sequence
 from enum import StrEnum
 from typing import Final
 
-__all__ = ["AddressScope", "host_scope"]
+__all__ = ["AddressResolver", "AddressScope", "host_scope", "resolve_host"]
 
 
 class AddressScope(StrEnum):
@@ -19,47 +28,67 @@ class AddressScope(StrEnum):
     PUBLIC = "public"
 
 
+AddressResolver = Callable[[str], Awaitable[Sequence[str]]]
+"""Turns a host name into the addresses it stands for, written as text (`"192.168.1.5"`, `"fe80::1"`). It raises an `OSError`
+(`socket.gaierror` for DNS) for a name that does not resolve. .NET: `ModelEndpoint.Resolve`, a
+`Func<string, Task<IPAddress[]>>`."""
+
 _DIGITS: Final = re.compile(r"^[0-9]{1,3}$")
 _GROUP: Final = re.compile(r"^[0-9a-f]{1,4}$")
-_LOCAL_SUFFIXES: Final = (".local", ".lan", ".home.arpa", ".internal")
+_NARROWNESS: Final = {AddressScope.PUBLIC: 0, AddressScope.PRIVATE: 1, AddressScope.LOOPBACK: 2}
 
 
-def host_scope(host: str) -> AddressScope:
-    """The scope of a host, for the plain-http rule (D3; OWASP ASVS 5.0 V12). **This differs from .NET's
-    `NetworkAddress.OfHostAsync`, because a browser cannot resolve names:** .NET resolves a name and takes the widest scope
-    of every address it answers with, then checks the address actually connected to; here only the host's own spelling
-    decides.
+async def resolve_host(host: str) -> list[str]:
+    """The addresses of a host name by the system's resolver, asked through the event loop (a thread), so the loop never
+    waits on DNS. Raises an `OSError` when the name does not resolve. .NET: `Dns.GetHostAddressesAsync`."""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
-    - An IPv4 or IPv6 literal is sorted by its range exactly like .NET: loopback 127/8 and ::1; private 10/8, 172.16/12,
-      192.168/16, 169.254/16, fe80::/10 and fc00::/7; everything else public, 100.64/10 (CGNAT) included. An IPv4-mapped
-      IPv6 address (`::ffff:a.b.c.d`) counts as the IPv4 address.
-    - `localhost` and `*.localhost` (RFC 6761) are loopback.
-    - Any other name counts as private only when it is a single label (`nas`) or ends in `.local`, `.lan`, `.home.arpa` or
-      `.internal`; every other name is public, so plain http to it is refused.
 
-    A name that merely looks local can still point anywhere: that is the price of not resolving, and why https stays the way
-    for anything beyond this device. TypeScript: `hostScope`.
+async def host_scope(host: str, resolve: AddressResolver | None = None) -> AddressScope:
+    """The scope of a host, for the plain-http rule (D3; OWASP ASVS 5.0 V12), as .NET's `NetworkAddress.OfHostAsync` sorts it.
+
+    - An IPv4 or IPv6 literal is sorted by its range: loopback 127/8 and ::1; private 10/8, 172.16/12, 192.168/16, 169.254/16,
+      fe80::/10 and fc00::/7; everything else public, 100.64/10 (CGNAT) included. An IPv4-mapped IPv6 address
+      (`::ffff:a.b.c.d`) counts as the IPv4 address. A literal is never resolved.
+    - `localhost` and `*.localhost` (RFC 6761) are loopback, without asking the resolver.
+    - Any other name takes the widest scope of every address it resolves to (so one public address makes it public); a name
+      that does not resolve, or resolves to nothing, is public, so plain http to it is refused.
+
+    `resolve` is the resolver (the system's by default, see `resolve_host`). The transport decides again on every request it
+    sends. TypeScript: `hostScope`, which sorts a name by its spelling only (a browser cannot resolve names).
     """
-    # PARITY: TypeScript sorts a name by its spelling only; .NET resolves it and takes the widest scope of its addresses.
-    # Ported: TypeScript's rule.
     name = host.strip().lower()
     if name.startswith("[") and name.endswith("]"):
         name = name[1:-1]
     if name.endswith("."):
         name = name[:-1]
+    literal = _scope_of_literal(name)
+    if literal is not None:
+        return literal
+    if ":" in name or name == "":
+        return AddressScope.PUBLIC  # not an address we can read, and not a name
+    if name == "localhost" or name.endswith(".localhost"):
+        return AddressScope.LOOPBACK
+    try:
+        addresses = await (resolve or resolve_host)(name)
+    except (OSError, UnicodeError):
+        return AddressScope.PUBLIC  # does not resolve: nothing says it is near
+    if len(addresses) == 0:
+        return AddressScope.PUBLIC
+    # An address the resolver gives that cannot be read counts as public. The widest scope wins: public < private < loopback.
+    return min(
+        (_scope_of_literal(a.strip().strip("[]").lower()) or AddressScope.PUBLIC for a in addresses), key=_NARROWNESS.__getitem__
+    )
+
+
+def _scope_of_literal(name: str) -> AddressScope | None:
+    """The scope of an IPv4 or IPv6 literal, or None when the text is not one."""
     v4 = _parse_ipv4(name)
     if v4 is not None:
         return _scope_of_v4(v4)
     v6 = _parse_ipv6(name) if ":" in name else None
-    if v6 is not None:
-        return _scope_of_v6(v6)
-    if ":" in name:
-        return AddressScope.PUBLIC  # not an address we can read
-    if name == "localhost" or name.endswith(".localhost"):
-        return AddressScope.LOOPBACK
-    if "." not in name:
-        return AddressScope.PUBLIC if name == "" else AddressScope.PRIVATE
-    return AddressScope.PRIVATE if any(name.endswith(suffix) for suffix in _LOCAL_SUFFIXES) else AddressScope.PUBLIC
+    return _scope_of_v6(v6) if v6 is not None else None
 
 
 def _parse_ipv4(text: str) -> list[int] | None:

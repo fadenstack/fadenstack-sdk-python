@@ -1,5 +1,5 @@
 """The chat client's pieces: the request body, the tool calls, a whole answer and the stream assembler. TypeScript tests them
-through `chat.test.ts` and `endpointClient.test.ts` (the latter needs `DirectChatClient`); these cases
+through `chat.test.ts` and `endpointClient.test.ts` (ported as `test_chat.py` and `test_endpoint_client.py`); these cases
 are written for the port."""
 
 import json
