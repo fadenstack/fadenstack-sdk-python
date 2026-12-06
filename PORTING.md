@@ -54,6 +54,15 @@ a browser. Keeping the three the same is what keeps them maintainable, so these 
 - **Durations**: `datetime.timedelta`, named without the unit (`retryAfterMs` → `retry_after`). **Points in time**: aware
   `datetime` in UTC.
 - **Bytes**: `bytes` where TypeScript has `Uint8Array`.
+- **Tagged unions** (`{ type: "text"; ... } | { type: "notice"; ... }`): one `@dataclass(frozen=True, slots=True,
+  kw_only=True)` per member, named as the .NET SDK names its record (`TextDelta`, `NoticeRaised`), with a field
+  `type: Literal["text"] = "text"` that keeps TypeScript's tag; the union is a type alias of the classes
+  (`AgentEvent = TurnStarted | TextDelta | ...`). Where .NET has no record, name the member after its tag.
+- **Lengths**: TypeScript's and .NET's `.length` count UTF-16 units; `len()` counts code points. They differ only
+  outside the Basic Multilingual Plane (most emoji). Limits keep their numbers and count code points here, and a cut
+  never splits a character; say so in the docstring where a limit is cut to.
+- **Interfaces with methods** (`EventSink`, `ProfileSource`) are `typing.Protocol`s; type-only imports that would
+  make a cycle (`import type` in TypeScript) go under `if TYPE_CHECKING:`.
 - The package passes `pyright --strict`: no `Any` leaking out of a public signature, `cast` after a runtime check.
 
 ## 5. Async and I/O
@@ -74,8 +83,9 @@ a browser. Keeping the three the same is what keeps them maintainable, so these 
 ## 6. Texts and logs
 
 - Every sentence a person or a log can see (notices, refusals, error messages, log templates) is the TypeScript string,
-  byte for byte. A browser word that has no meaning here is the one exception, and the docstring says so (`fetch` →
-  `transport`).
+  byte for byte. Two exceptions, each said in the docstring with a `PARITY:` note: a browser word that has no meaning
+  here (`fetch` → `transport`), and a name of the TypeScript API, which becomes the Python name (`@fadenstack/provenance`
+  → `fadenstack.provenance`, `provenanceModule()` → `provenance_module()`), as option names do (§5).
 - Log events keep TypeScript's category, numeric id, name and level (`defineLog(...)` in `log.ts` files).
 
 ## 7. Tests
