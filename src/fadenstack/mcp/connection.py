@@ -1,5 +1,6 @@
-"""One live client of one MCP server over Streamable HTTP. TypeScript: `@fadenstack/mcp` `connection.ts`. .NET:
-`McpClientTransport` and the http side of `McpHost` (`Fadenstack.Mcp`).
+"""One live client of one MCP server over Streamable HTTP, or over the standard input and output of a program this SDK started.
+TypeScript: `@fadenstack/mcp` `connection.ts` (the HTTP side). .NET: `McpClientTransport`, `McpHttp` and `McpStart`
+(`Fadenstack.Mcp`).
 
 Python adaptations:
 
@@ -13,6 +14,9 @@ Python adaptations:
 - The package's client is an async context manager whose task group must be left by the task that entered it, so the
   connection runs it in a task of its own and the calls (from any task) go to the client.
 - A time limit is the event loop's (`asyncio.timeout`); there is no `signal`: cancelling the task that waits is the stop.
+- A program (`McpConnection.open_program`) is started by `start.McpStdioLaunch.connect`, which is the `mcp` package's stdio
+  client; leaving the client's context stops the program and what it started (see `start.py`). A failure to start carries no
+  text of the program's: only the kind (`McpConnectFailure.PROGRAM_NOT_FOUND`, `NOT_STARTED`, `TIMEOUT`).
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from mcp.types import Implementation, Tool
 from fadenstack.mcp.address_log import install_address_filter, watch_address
 from fadenstack.mcp.errors import McpConfigError, McpConfigProblem, McpConnectError, McpConnectFailure
 from fadenstack.mcp.hints import McpToolHints
+from fadenstack.mcp.start import McpStdioLaunch
 from fadenstack.mcp.text import clean_result, clean_schema, fence, first_line, one_line
 from mcp import MCPError
 
@@ -124,9 +129,9 @@ def _failure_of(error: BaseException, status: int | None) -> tuple[McpConnectFai
 
 
 class McpConnection:
-    """One live client of one server over Streamable HTTP, the only transport this SDK has yet (.NET also starts programs). It
-    speaks 2026-07-28 (no `initialize`, no session) and falls back to 2025-11-25. Capabilities are none: the server is never
-    asked for the model (no sampling), no folders (no roots), and cannot ask the person a question (no elicitation)."""
+    """One live client of one server over Streamable HTTP or over a program's standard input and output. It speaks 2026-07-28
+    (no `initialize`, no session) and falls back to 2025-11-25. Capabilities are none: the server is never asked for the model
+    (no sampling), no folders (no roots), and cannot ask the person a question (no elicitation)."""
 
     def __init__(
         self,
@@ -135,8 +140,8 @@ class McpConnection:
         client: Client,
         runner: asyncio.Task[None],
         stop: asyncio.Event,
-        watch: _Watched,
-        http: httpx2.AsyncClient,
+        watch: _Watched | None,
+        http: httpx2.AsyncClient | None,
         release: Callable[[], None],
     ) -> None:
         self.label: str = label
@@ -221,6 +226,59 @@ class McpConnection:
             raise failure if failure is not None else McpConnectError(label, McpConnectFailure.STOPPED)
         return McpConnection(label, client=client, runner=runner, stop=stop, watch=watch, http=http, release=release)
 
+    @staticmethod
+    async def open_program(
+        *,
+        label: str,
+        launch: McpStdioLaunch,
+        timeout: timedelta,  # noqa: ASYNC109 - the connect limit, as `open`'s
+        version: str,
+    ) -> McpConnection:
+        """Starts the program and negotiates. Raises `McpConnectError` (`PROGRAM_NOT_FOUND`, `NOT_STARTED`, `TIMEOUT`,
+        `STOPPED`); its message and fields carry neither an argument, an environment value nor a path. If the attempt fails or is
+        cancelled, the program and what it started are stopped before this returns."""
+        loop = asyncio.get_running_loop()
+        ready: asyncio.Future[Client] = loop.create_future()
+        ready.add_done_callback(lambda done: done.cancelled() or done.exception())
+        stop = asyncio.Event()
+
+        async def run() -> None:
+            try:
+                async with Client(
+                    launch.connect(), mode="auto", client_info=Implementation(name=CLIENT_NAME, version=version)
+                ) as client:
+                    if not ready.done():
+                        ready.set_result(client)
+                    await stop.wait()
+            except asyncio.CancelledError:
+                if not ready.done():
+                    ready.cancel()
+                raise
+            except BaseException as error:
+                if not ready.done():
+                    ready.set_exception(error)
+
+        runner = asyncio.create_task(run(), name=f"mcp-{label}")
+        failure: McpConnectError | None = None
+        client: Client | None = None
+        try:
+            async with asyncio.timeout(timeout.total_seconds()):
+                client = await ready
+        except BaseException as error:
+            await _end(runner, stop, None, _nothing)
+            if isinstance(error, asyncio.CancelledError):
+                raise  # the caller stopped it
+            reason = _program_failure_of(error)
+            failure = McpConnectError(label, reason, cause=_leaf(error) if reason == McpConnectFailure.TIMEOUT else None)
+        if failure is not None or client is None:
+            raise failure if failure is not None else McpConnectError(label, McpConnectFailure.STOPPED)
+        return McpConnection(label, client=client, runner=runner, stop=stop, watch=None, http=None, release=_nothing)
+
+    @property
+    def ended(self) -> bool:
+        """Whether the client's task is over (closed here, or ended by itself)."""
+        return self._closed or self._runner.done()
+
     async def list_tools(self) -> list[ListedTool]:
         """The server's tools, from one `tools/list` request, as TypeScript's single `listTools` call is. Raises
         `McpConnectError` when the server stopped answering."""
@@ -230,8 +288,11 @@ class McpConnection:
                 page = await self._client.list_tools()
             return [_listed(t) for t in page.tools]
         except Exception as error:
-            reason, cause = _failure_of(error, self._watch.status)
-            failure = McpConnectError(self.label, reason, cause=cause)
+            if self._watch is None:
+                failure = McpConnectError(self.label, _program_failure_of(error), cause=None)
+            else:
+                reason, cause = _failure_of(error, self._watch.status)
+                failure = McpConnectError(self.label, reason, cause=cause)
         raise failure  # outside the handler: the error that was handled stays out of its context
 
     async def call(self, tool: str, args: dict[str, Any], *, timeout: timedelta) -> str:  # noqa: ASYNC109 - the call's limit
@@ -246,7 +307,7 @@ class McpConnection:
             return f"Error: the MCP server {name} did not answer within {seconds} seconds; the call was cancelled."
         except Exception as error:
             leaf = _leaf(error)
-            status = self._watch.status
+            status = self._watch.status if self._watch is not None else None
             if isinstance(leaf, MCPError) and leaf.code != _CONNECTION_CLOSED and not (status is not None and status >= 400):
                 return fence(self.label, tool, f"Error: {one_line(leaf.message, 300)}")  # the server's own answer
             return f"Error: the MCP server {one_line(self.label, 40)} stopped answering."
@@ -260,7 +321,23 @@ class McpConnection:
         await _end(self._runner, self._stop, self._http, self._release)
 
 
-async def _end(runner: asyncio.Task[None], stop: asyncio.Event, http: httpx2.AsyncClient, release: Callable[[], None]) -> None:
+def _nothing() -> None:
+    """The release of a connection that watches no address."""
+
+
+def _program_failure_of(error: BaseException) -> McpConnectFailure:
+    """What kind of failure an error of starting a program is, without passing on any text (it can carry a path)."""
+    leaf = _leaf(error)
+    if isinstance(leaf, (TimeoutError, httpx2.TimeoutException)):
+        return McpConnectFailure.TIMEOUT
+    if isinstance(leaf, FileNotFoundError):
+        return McpConnectFailure.PROGRAM_NOT_FOUND
+    return McpConnectFailure.NOT_STARTED
+
+
+async def _end(
+    runner: asyncio.Task[None], stop: asyncio.Event, http: httpx2.AsyncClient | None, release: Callable[[], None]
+) -> None:
     """Lets the client's task leave its context (which ends the session), and closes the HTTP client. Never raises; but when the
     task that waits is cancelled, the cleanup is done first and the cancellation is passed on."""
     release()
@@ -276,7 +353,8 @@ async def _end(runner: asyncio.Task[None], stop: asyncio.Event, http: httpx2.Asy
                 await asyncio.wait({runner})  # not `await runner`: that could swallow the caller's own cancellation
         finally:
             with contextlib.suppress(Exception):
-                await http.aclose()
+                if http is not None:
+                    await http.aclose()
 
 
 def _listed(tool: Tool) -> ListedTool:

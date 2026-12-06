@@ -1,5 +1,5 @@
-"""Local MCP servers as tools of a Fadenstack agent, over HTTP only. TypeScript: `@fadenstack/mcp` `module.ts`. .NET:
-`LocalMcpModule` and `McpHost` (`Fadenstack.Mcp`), which also start programs and scan; those parts are not here yet.
+"""Local MCP servers as tools of a Fadenstack agent, over HTTP and as programs on this computer. TypeScript: `@fadenstack/mcp`
+`module.ts` (HTTP only). .NET: `LocalMcpModule` (`Fadenstack.Mcp`).
 
 A server is attached at the start of a turn if its policy allows; the person's list (`add`, `set_enabled`, `import_config`)
 reaches the agent at the start of its next turn.
@@ -18,6 +18,19 @@ Python adaptations:
   file (`open_mcp_server_store`), with `protector` sealing it. `resolve` is new: the name resolver of the plain-http check,
   because this SDK resolves names as .NET does (a test gives its own).
 - A server's tools are found through the agent's `ToolSource`, as in TypeScript; there is no `signal`.
+
+Programs (a server entry with a `command`; .NET `LocalMcpModule.ConnectAsync`, `CheckProgram`, `PinUnpinned`, `RestartAsync`):
+the command is resolved once (`program_pin.resolve`); the policy judges that file (`LocalMcpPolicy.decide(..., program=...)`);
+the program is hashed and compared with its pin before every start, and a different, changed or missing file is never started
+(`McpServerState.PROGRAM_CHANGED`, "The program of {label} changed since you added it."; the person's word is
+`confirm_new_program`); a program with no pin is pinned at its first successful start; a start refused for a character
+`cmd.exe` would run (`McpStartRefusedError`) is `NOT_ALLOWED` with `start_refusal`.
+
+PARITY: .NET watches a program's connection and starts a crashed server again at once (`MaxReconnects` 3 times, a second
+apart, the count starting from zero again after 5 minutes up). This module has no watcher between turns: it finds a program that
+stopped answering at the start of the next turn (its tool list is asked for every turn) and then starts it again, with the same
+count, delay (`reconnect_delay`), limit and texts. `.NET`'s `Starting` state is held for the moment of an attach only.
+PARITY: roots (the host's folders) and form elicitation are not offered to a program: the client here declares no capability.
 """
 
 from __future__ import annotations
@@ -28,6 +41,7 @@ import dataclasses
 import json
 import math
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -45,6 +59,7 @@ from fadenstack.client import ToolClass
 from fadenstack.client.chat.types import JsonSchema
 from fadenstack.client.endpoints.host_scope import AddressResolver
 from fadenstack.client.logging import FadenstackLogger, write_log
+from fadenstack.client.manifest import ManifestMcpProgram
 from fadenstack.client.models import LocalMcpAttachedEvent, LocalMcpPlainHttpEvent, PlainHttpState, ToolContractEntry
 from fadenstack.client.tools.tool_modes import effective_tool_class, parse_tool_class
 from fadenstack.mcp.connection import ListedTool, McpConnection
@@ -77,6 +92,14 @@ from fadenstack.mcp.plain_http import (
     plain_http_permitted,
 )
 from fadenstack.mcp.policy import CORE_LOCAL_MCP_POLICY, LocalMcpPolicy
+from fadenstack.mcp.program_pin import (
+    McpProgramChange,
+    McpProgramPin,
+    compare,
+    observe_resolved,
+    path_of,
+    resolve,
+)
 from fadenstack.mcp.servers import (
     DEFAULT_CALL_TIMEOUT,
     LABEL_MAX,
@@ -87,8 +110,10 @@ from fadenstack.mcp.servers import (
     check_server,
     record_of,
 )
+from fadenstack.mcp.start import McpStartRefusal, McpStartRefusedError, open_stdio
 from fadenstack.mcp.store import McpAuditEntry, McpServerStore, StoredMcpServer, open_mcp_server_store, shared_file_labels
 from fadenstack.mcp.text import one_line
+from fadenstack.mcp.validator import OK, McpProblem, McpValidation, validate, validate_program
 
 if TYPE_CHECKING:
     from fadenstack.agents.builder import AgentBuilder
@@ -97,9 +122,11 @@ if TYPE_CHECKING:
     from fadenstack.secrets import SecretProtector
 
 __all__ = [
+    "MAX_RECONNECTS",
     "MCP_MODULE",
     "McpImportOutcome",
     "McpModule",
+    "McpProgramEvent",
     "McpServerSource",
     "McpServerState",
     "McpServerStatus",
@@ -112,6 +139,10 @@ __all__ = [
 MCP_MODULE: Final = "mcp.local"
 """The module's name, as an agent profile's `required_client_modules` would name it; the .NET module's."""
 
+MAX_RECONNECTS: Final = 3
+"""How often a crashed program is started again. .NET: `LocalMcpModule.MaxReconnects`."""
+STABLE_FOR: Final = timedelta(minutes=5)
+"""A server that stayed up this long starts counting its crashes from zero again."""
 CLIENT_VERSION: Final = "0.3.0"
 """The version this client tells servers it is (`clientInfo`)."""
 DEFAULT_CONNECT_TIMEOUT: Final = timedelta(seconds=30)
@@ -130,7 +161,13 @@ class McpServerState(StrEnum):
     FAILED = "failed"
     """Could not be attached; `detail` says why."""
     NOT_ALLOWED = "notAllowed"
-    """The policy does not allow it; `detail` is the policy's reason. Never contacted."""
+    """The policy does not allow it (or the start rule refused the program: `start_refusal`); `detail` is the reason. Never
+    contacted, never started."""
+    STARTING = "starting"
+    """The program is being started (or started again after it stopped). Programs only. .NET: `Starting`."""
+    PROGRAM_CHANGED = "programChanged"
+    """The program is not the one the person added: it was not started; `program_change` says what differs. Programs only.
+    .NET: `ProgramChanged`."""
 
 
 class McpServerSource(StrEnum):
@@ -196,6 +233,12 @@ class McpServerStatus:
     plain_http: McpPlainHttpRefusal | None = None
     """Why plain http to it was refused, with `not_allowed` (the app shows its own words, such as "Plain http is not allowed
     here"). TypeScript: `plainHttp`."""
+    start_refusal: McpStartRefusal | None = None
+    """Why the program was not started, with `not_allowed`: nothing ran. .NET: `StartRefusal`."""
+    program_change: McpProgramChange | None = None
+    """What differs about the program, with `program_changed`. .NET: `ProgramChange`."""
+    reconnects: int = 0
+    """How often the program was started again after it stopped. .NET: `Reconnects`."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -209,6 +252,23 @@ class McpTestResult:
     """A short cleaned line with `failed`; never an address or a header."""
     plain_http: McpPlainHttpRefusal | None = None
     """Why plain http to it was refused (nothing was sent). TypeScript: `plainHttp`."""
+    start_refusal: McpStartRefusal | None = None
+    """Why the program was not started (nothing ran), when the start rule refused it; the outcome is then `not_allowed`. .NET:
+    `StartRefusal`."""
+    program_change: McpProgramChange | None = None
+    """What differs about the program, when it is not the one that was pinned (it was not started).
+
+    PARITY: .NET's test does not check the pin and would start the changed program; this one does not."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class McpProgramEvent:
+    """A program was checked and something is to be recorded: it changed (it did not start), or it had no pin and was pinned at
+    its first successful start. .NET: `McpProgramEventArgs`."""
+
+    label: str
+    change: McpProgramChange
+    pinned: McpProgramPin | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -238,6 +298,12 @@ class _Entry:
     """What the connection was made from, to see whether it is still the right one. It holds the header values, so it is not in
     the entry's `repr`."""
     listed: list[ListedTool] | None = None
+    reconnects: int = 0
+    """How often the program was started again; kept across turns."""
+    last_change: McpProgramChange | None = None
+    """The change of a program that was told (logged, audited) already: the same change is not told again every turn."""
+    connected_at: float | None = None
+    """When the connection was made (`time.monotonic`), for the 5 minutes after which the count starts again."""
 
 
 class McpModule:
@@ -304,6 +370,10 @@ class McpModule:
         self._context: AgentContext | None = None
         """The context of the last attach: where a change of the plain-http switch is reported."""
         self._plain_http_changes: list[LocalMcpPlainHttpEvent] = []
+        self._program_listeners: list[Callable[[McpProgramEvent], None]] = []
+        self.reconnect_delay: timedelta = timedelta(seconds=1)
+        """The wait before a crashed program is started again (default 1 s). .NET: `ReconnectDelay`."""
+        self._clock: Callable[[], float] = time.monotonic
         self._restarts: set[str] = set()
         """Servers whose connection is dropped and made again at the next attach (`restart`)."""
         self._attach_lock = asyncio.Lock()
@@ -341,6 +411,41 @@ class McpModule:
                 self._status_listeners.remove(listener)
 
         return unsubscribe
+
+    def on_program_checked(self, listener: Callable[[McpProgramEvent], None]) -> Callable[[], None]:
+        """Calls `listener` when the program of a server was checked and something is to be recorded: it changed (it did not
+        start), or it was pinned at its first successful start. The module records both in the device's audit log itself; this
+        is for a host that shows them. Returns the unsubscribe. .NET: `ProgramChecked`."""
+        if listener not in self._program_listeners:
+            self._program_listeners.append(listener)
+
+        def unsubscribe() -> None:
+            with contextlib.suppress(ValueError):
+                self._program_listeners.remove(listener)
+
+        return unsubscribe
+
+    def status_of(self, label: str) -> McpServerStatus | None:
+        """The status of one server as of the last time the agent read the servers; None when there is none. .NET:
+        `GetStatus`."""
+        entry = self._entries.get(label)
+        return None if entry is None else replace(entry.status, tools=list(entry.status.tools))
+
+    def mcp_programs(self) -> list[ManifestMcpProgram]:
+        """The programs of the enabled servers that have a pin, for the device block of the manifest: the label, the program's
+        file name only (the folder can hold the user name) and the pinned SHA-256. A server over http has none. .NET:
+        `McpPrograms`.
+
+        PARITY: the servers are those the module read at the start of its last turn (it holds none before that); .NET's module
+        holds the servers it was given."""
+        programs: list[ManifestMcpProgram] = []
+        for entry in self._entries.values():
+            record = entry.record
+            if record.enabled and record.is_program and record.program_pin is not None:
+                path = record.program_pin.path
+                name = path[max(path.rfind("/"), path.rfind("\\")) + 1 :]
+                programs.append(ManifestMcpProgram(name=record.label, program=name, sha256=record.program_pin.sha256))
+        return programs
 
     @property
     def statuses(self) -> list[McpServerStatus]:
@@ -385,8 +490,84 @@ class McpModule:
         }
         await store.save(_with(base, label=label, url=url, **{k: v for k, v in given.items() if v is not None}))
 
+    async def add_program(
+        self,
+        label: str,
+        command: str,
+        *,
+        arguments: Sequence[str] = (),
+        working_folder: str | None = None,
+        environment: Mapping[str, str] | None = None,
+        enabled: bool | None = None,
+        trusted: bool | None = None,
+        tool_classes: Mapping[str, RaisedClass] | None = None,
+        call_timeout: timedelta | None = None,
+        imported_from: str | None = None,
+        reviewed: bool | None = None,
+    ) -> None:
+        """Adds a server that starts a program to the person's list, or replaces the one of that label (the store pins the
+        program as it is now when the command, its first argument or the working folder is new). The entry is checked as .NET
+        checks it (`validate`): the label, a command, arguments without a NUL, an absolute working folder, environment names.
+        It starts off unless `enabled` says otherwise. Nothing is started here. .NET: `McpHost.AddAsync`."""
+        store = self._need()
+        existing = await store.get(label)
+        base: McpServerRecord = existing if existing is not None else record_of(label=label)
+        given: dict[str, Any] = {
+            "enabled": enabled,
+            "trusted": trusted,
+            "tool_classes": tool_classes,
+            "call_timeout": call_timeout,
+            "imported_from": imported_from,
+            "reviewed": reviewed,
+        }
+        record = _with(
+            base,
+            label=label,
+            url="",
+            headers={},
+            command=command,
+            arguments=tuple(arguments),
+            working_folder=working_folder,
+            environment=dict(environment or {}),
+            **{k: v for k, v in given.items() if v is not None},
+        )
+        _need_valid(record)
+        await store.save(record)
+
     async def remove(self, label: str) -> bool:
         return await self._need().remove(label)
+
+    async def confirm_new_program(self, label: str) -> McpValidation:
+        """The person's word on a program that changed ("Use the new program"): the program the command names now is pinned, and
+        the server starts with it at the next turn. Recorded in the device's audit log (`local_mcp.program_confirmed`, the
+        server's label only). `McpProblem.COMMAND_INVALID` when the command names no file that can be read now (nothing is
+        changed), `McpProblem.LABEL_MISSING` for a server that is not a program or not there. .NET:
+        `McpHost.ConfirmNewProgramAsync`."""
+        store = self._need()
+        found = await store.get(label)
+        if found is None or not found.is_program:
+            return McpValidation(McpProblem.LABEL_MISSING, "label")
+        if not await store.repin(label):
+            return McpValidation(McpProblem.COMMAND_INVALID, "command")
+        await self._audit_program("local_mcp.program_confirmed", label, "confirmed")
+        self.refresh()
+        return OK
+
+    async def _audit_program(self, event: str, label: str, state: str) -> None:
+        """One line of the device's audit log for a program: the server's label is the source, never a path."""
+        if self.store is None:
+            return
+        with contextlib.suppress(Exception):  # a record that fails never fails a server
+            await self.store.append_audit(
+                McpAuditEntry(
+                    event=event, at=datetime.now(UTC), source=label, state=state, warning_version=None, person=self._person()
+                )
+            )
+
+    def _person(self) -> str:
+        principal = self._principal if self._principal is not None else STANDALONE_PRINCIPAL
+        standalone = principal.tenant_id == STANDALONE_PRINCIPAL.tenant_id and principal.user_id == STANDALONE_PRINCIPAL.user_id
+        return "standalone" if standalone else f"{principal.tenant_id}/{principal.user_id}"
 
     async def set_enabled(self, label: str, enabled: bool) -> None:
         """Switches a server on or off. Switching on is the person's review: the server is no longer "not reviewed"."""
@@ -475,6 +656,8 @@ class McpModule:
         found = await store.get(label)
         if found is None:
             raise McpStoreError(f"There is no server '{label}' in the list.")
+        if found.is_program:
+            raise McpConfigError(f"'{label}' does not use plain http.")
         url = httpx2.URL(found.url)
         if url.scheme != "http":
             raise McpConfigError(f"'{label}' does not use plain http.")
@@ -488,8 +671,6 @@ class McpModule:
         await self._update(label, lambda s: _with(s, plain_http_in_lan=on))
         source = mcp_origin(url)
         state = PlainHttpState.ON if on else PlainHttpState.OFF
-        principal = self._principal if self._principal is not None else STANDALONE_PRINCIPAL
-        standalone = principal.tenant_id == STANDALONE_PRINCIPAL.tenant_id and principal.user_id == STANDALONE_PRINCIPAL.user_id
         await store.append_audit(
             McpAuditEntry(
                 event="local_mcp.plain_http",
@@ -497,7 +678,7 @@ class McpModule:
                 source=source,
                 state=str(state),
                 warning_version=cast("str", warning_version).strip() if on else None,
-                person="standalone" if standalone else f"{principal.tenant_id}/{principal.user_id}",
+                person=self._person(),
             )
         )
         self._plain_http_changes.append(LocalMcpPlainHttpEvent(source=source, state=state))
@@ -520,8 +701,11 @@ class McpModule:
     async def test_server(self, server: McpServerRecord, context: PolicyContext | None) -> McpTestResult:
         """Connects to a server for a moment, lists its tools and closes, without keeping it: the Tools view's Test. The same
         rules as an attach: the policy first, then the plain-http rule (`context` is the running agent's; none: nothing is
-        allowed), and the module's own transport and timeout. Nothing is logged but the label and a count. .NET:
-        `McpHost.TestAsync`. TypeScript: `testServer`."""
+        allowed), and the module's own transport and timeout. A program is checked against its pin first, then started with the
+        same rules as an attach (no shell, one resolved file), and stopped with what it started when the test ends. Nothing is
+        logged but the label and a count. .NET: `McpHost.TestAsync`. TypeScript: `testServer`."""
+        if server.is_program:
+            return await self._test_program(server, context)
         if context is None or not self._policy.decide(server.label, server.url, context.profile, context.machine_policy).allowed:
             return McpTestResult(outcome=McpTestOutcome.NOT_ALLOWED, tools=[])
         connection: McpConnection | None = None
@@ -555,6 +739,57 @@ class McpModule:
                 else McpConnectError(server.label, McpConnectFailure.UNREACHABLE).message
             )
             return McpTestResult(outcome=McpTestOutcome.FAILED, tools=[], error=one_line(message, 200))
+        finally:
+            if connection is not None:
+                await connection.close()
+
+    async def _test_program(self, server: McpServerRecord, context: PolicyContext | None) -> McpTestResult:
+        invalid = validate_program(server)
+        if not invalid.is_valid:
+            return McpTestResult(outcome=McpTestOutcome.FAILED, tools=[], error=_invalid_detail(server.label, invalid))
+        command = server.command or ""
+        resolved = await asyncio.to_thread(resolve, command, server.working_folder, path_of(server.environment))
+        if (
+            context is None
+            or not self._policy.decide(
+                server.label, "", context.profile, context.machine_policy, resolved if resolved is not None else command
+            ).allowed
+        ):
+            return McpTestResult(outcome=McpTestOutcome.NOT_ALLOWED, tools=[])
+        connection: McpConnection | None = None
+        try:
+            if server.program_pin is not None:
+                observed = await asyncio.to_thread(observe_resolved, resolved, server.arguments, server.working_folder)
+                change = compare(server.program_pin, observed)
+                if change != McpProgramChange.NONE:
+                    return McpTestResult(
+                        outcome=McpTestOutcome.FAILED,
+                        tools=[],
+                        error=f"The program of {server.label} changed since you added it.",
+                        program_change=change,
+                    )
+            launch = open_stdio(server.label, resolved, server.arguments, server.environment, server.working_folder)
+            connection = await McpConnection.open_program(
+                label=server.label, launch=launch, timeout=self._connect_timeout, version=CLIENT_VERSION
+            )
+            listed = await connection.list_tools()
+            return McpTestResult(outcome=McpTestOutcome.STARTED, tools=[t.name for t in listed])
+        except McpStartRefusedError as error:
+            return McpTestResult(
+                outcome=McpTestOutcome.NOT_ALLOWED, tools=[], error=one_line(str(error), 200), start_refusal=error.reason
+            )
+        except Exception as error:
+            typed = (
+                error
+                if isinstance(error, McpConnectError)
+                else McpConnectError(
+                    server.label,
+                    McpConnectFailure.PROGRAM_NOT_FOUND
+                    if isinstance(error, FileNotFoundError)
+                    else McpConnectFailure.NOT_STARTED,
+                )
+            )
+            return McpTestResult(outcome=McpTestOutcome.FAILED, tools=[], error=one_line(str(typed), 200))
         finally:
             if connection is not None:
                 await connection.close()
@@ -627,6 +862,9 @@ class McpModule:
                 status=_status_of(record, source, self._trusted(record, governed)),
                 connection=previous.connection if previous is not None else None,
                 key=previous.key if previous is not None else None,
+                reconnects=previous.reconnects if previous is not None else 0,
+                connected_at=previous.connected_at if previous is not None else None,
+                last_change=previous.last_change if previous is not None else None,
             )
             self._entries[record.label] = entry
             await self._settle(entry, context)
@@ -645,15 +883,30 @@ class McpModule:
                 listener()
         return await self._build(ordered, context, governed)
 
-    async def _settle(self, entry: _Entry, context: AgentContext) -> None:
+    async def _settle(self, entry: _Entry, context: AgentContext) -> None:  # noqa: PLR0915 - one decision, every outcome a status
         """Decides, connects and lists one server; every outcome lands in its status."""
         logger = self._logger
         record = entry.record
-        decision = self._policy.decide(record.label, record.url, context.profile, context.machine_policy)
+        transport = "stdio" if record.is_program else "http"
+        # One resolution of the command for this turn: the policy judges this file, the pin hashes it, and it is what starts.
+        resolved: str | None = None
+        if record.is_program:
+            resolved = await asyncio.to_thread(resolve, record.command or "", record.working_folder, path_of(record.environment))
+            decision = self._policy.decide(
+                record.label,
+                "",
+                context.profile,
+                context.machine_policy,
+                resolved if resolved is not None else (record.command or ""),
+            )
+        else:
+            decision = self._policy.decide(record.label, record.url, context.profile, context.machine_policy)
         if not decision.allowed:
             await self._detach(entry)
-            entry.status = replace(entry.status, state=McpServerState.NOT_ALLOWED, detail=decision.reason, failure=None)
-            write_log(logger, McpLog.REFUSED, {"Label": record.label, "Transport": "http", "Reason": decision.reason})
+            entry.status = replace(
+                entry.status, state=McpServerState.NOT_ALLOWED, detail=decision.reason, failure=None, start_refusal=None
+            )
+            write_log(logger, McpLog.REFUSED, {"Label": record.label, "Transport": transport, "Reason": decision.reason})
             return
         if record.headers_unreadable:
             await self._detach(entry)
@@ -667,10 +920,16 @@ class McpModule:
             return
         if not record.enabled:
             await self._detach(entry)
+            entry.reconnects = 0
+            entry.status = replace(entry.status, reconnects=0)
             return
         if record.label in self._restarts:
             self._restarts.discard(record.label)
             await self._detach(entry)
+            entry.reconnects = 0
+        if record.is_program:
+            await self._settle_program(entry, context, resolved)
+            return
         key = (
             record.url,
             tuple(sorted(record.headers.items())),
@@ -750,14 +1009,228 @@ class McpModule:
             error_type = type(typed).__name__ + (f":{typed.reason}" if isinstance(typed, McpConnectError) else "")
             write_log(logger, McpLog.ATTACH_FAILED, {"Label": record.label, "Transport": "http", "ErrorType": error_type})
 
-    async def _report_attached(self, context: AgentContext, label: str, url: str, listed: Sequence[ListedTool]) -> None:
+    async def _settle_program(self, entry: _Entry, context: AgentContext, resolved: str | None) -> None:
+        """A program that is on: kept while it answers, started when there is none, started again (at most three times) when it
+        stopped answering. .NET: `ConnectAsync` and `RestartAsync`."""
+        record = entry.record
+        invalid = validate_program(record)
+        if not invalid.is_valid:
+            await self._detach(entry)  # an entry that breaks the rules is never started, and one that ran stops
+            entry.reconnects = 0
+            entry.status = replace(
+                entry.status,
+                state=McpServerState.FAILED,
+                detail=_invalid_detail(record.label, invalid),
+                failure=McpFailure.OTHER,
+                start_refusal=None,
+                tools=[],
+            )
+            write_log(
+                self._logger,
+                McpLog.ATTACH_FAILED,
+                {"Label": record.label, "Transport": "stdio", "ErrorType": f"McpProblem:{invalid.problem}"},
+            )
+            return
+        key = (
+            record.command,
+            record.arguments,
+            record.working_folder,
+            tuple(sorted(record.environment.items())),
+            record.call_timeout,
+        )
+        if entry.connection is not None and entry.key != key:
+            await self._detach(entry)  # started with other settings: a new server
+            entry.reconnects = 0
+        if entry.connection is not None:
+            try:
+                entry.listed = await entry.connection.list_tools()
+            except Exception:
+                await self._detach(entry)  # it stopped: .NET's watcher would have seen it end
+                await self._restart_program(entry, context, resolved, key)
+                return
+            entry.status = replace(entry.status, state=McpServerState.RUNNING, reconnects=entry.reconnects)
+            connection = entry.connection
+            entry.status = replace(
+                entry.status, protocol_version=connection.protocol_version, instructions=connection.instructions, detail=None
+            )
+            return
+        await self._connect_program(entry, context, resolved, key)
+
+    async def _restart_program(self, entry: _Entry, context: AgentContext, resolved: str | None, key: tuple[object, ...]) -> None:
+        """A program that stopped: started again after a wait, up to `MAX_RECONNECTS` times. A rule's refusal (the policy, the
+        start rule, a changed program) is not tried again; a failure is. .NET: `RestartAsync`."""
+        record = entry.record
+        if entry.connected_at is not None and self._clock() - entry.connected_at >= STABLE_FOR.total_seconds():
+            entry.reconnects = 0
+        entry.status = replace(entry.status, state=McpServerState.STARTING, tools=[], reconnects=entry.reconnects)
+        detail = entry.status.detail
+        while True:
+            if entry.reconnects >= MAX_RECONNECTS or self._disposed:
+                entry.status = replace(
+                    entry.status,
+                    state=McpServerState.FAILED,
+                    detail=f"Stopped after {entry.reconnects} restarts. {detail or ''}".strip(),
+                    failure=McpFailure.KEPT_STOPPING,
+                    reconnects=entry.reconnects,
+                )
+                return
+            entry.reconnects += 1
+            detail = "The server stopped."
+            entry.status = replace(entry.status, state=McpServerState.STARTING, detail=detail, reconnects=entry.reconnects)
+            write_log(
+                self._logger,
+                McpLog.RESTARTING,
+                {"Label": record.label, "Transport": "stdio", "Attempt": entry.reconnects, "Max": MAX_RECONNECTS},
+            )
+            if self.reconnect_delay > timedelta(0):
+                await asyncio.sleep(self.reconnect_delay.total_seconds())
+            if await self._connect_program(entry, context, resolved, key):
+                return
+            if entry.status.state in (McpServerState.NOT_ALLOWED, McpServerState.PROGRAM_CHANGED):
+                return
+            detail = entry.status.detail  # the reason of the last failed try stays for the final status
+
+    async def _connect_program(self, entry: _Entry, context: AgentContext, resolved: str | None, key: tuple[object, ...]) -> bool:
+        """Checks the program against its pin, starts it and lists its tools; the outcome is in the status. .NET:
+        `ConnectAsync`, `CheckProgram`, `PinUnpinned`."""
+        logger = self._logger
+        record = entry.record
+        label = record.label
+        observed = await asyncio.to_thread(observe_resolved, resolved, record.arguments, record.working_folder)
+        unpinned: McpProgramPin | None = None
+        if record.program_pin is None:
+            unpinned = observed
+        else:
+            change = compare(record.program_pin, observed)
+            if change != McpProgramChange.NONE:
+                entry.status = replace(
+                    entry.status,
+                    state=McpServerState.PROGRAM_CHANGED,  # never started
+                    program_change=change,
+                    detail=f"The program of {label} changed since you added it.",
+                    failure=None,
+                    start_refusal=None,
+                    tools=[],
+                )
+                if entry.last_change != change:  # once per change, not at every turn that finds it again
+                    entry.last_change = change
+                    write_log(
+                        logger, McpLog.PROGRAM_CHANGED, {"Label": label, "Transport": "stdio", "Change": _CHANGE_NAMES[change]}
+                    )
+                    await self._audit_program("local_mcp.program_changed", label, str(change))
+                    self._tell_program(McpProgramEvent(label=label, change=change))
+                return False
+        entry.status = replace(entry.status, state=McpServerState.STARTING, program_change=None, start_refusal=None)
+        connection: McpConnection | None = None
+        try:
+            launch = open_stdio(label, resolved, record.arguments, record.environment, record.working_folder)
+            connection = await McpConnection.open_program(
+                label=label, launch=launch, timeout=self._connect_timeout, version=CLIENT_VERSION
+            )
+            listed = await connection.list_tools()
+        except McpStartRefusedError as error:
+            # refused before the program ran: a rule, not a failure to retry; the message and the log never hold an argument
+            entry.status = replace(
+                entry.status,
+                state=McpServerState.NOT_ALLOWED,
+                start_refusal=error.reason,
+                detail=str(error),
+                failure=None,
+                tools=[],
+            )
+            write_log(
+                logger, McpLog.START_REFUSED, {"Label": label, "Transport": "stdio", "Reason": _REFUSAL_NAMES[error.reason]}
+            )
+            return False
+        except BaseException as error:
+            # A cancelled turn (CancelledError is no Exception) must not leave the program running with nobody holding it: the
+            # connection is closed before the cancellation goes on. OWASP ASVS 5.0 V15 (resource cleanup).
+            if connection is not None:
+                await connection.close()
+            if not isinstance(error, Exception):
+                raise
+            if connection is not None:
+                await connection.close()
+            typed = (
+                error
+                if isinstance(error, McpConnectError)
+                else McpConnectError(
+                    label,
+                    McpConnectFailure.PROGRAM_NOT_FOUND
+                    if isinstance(error, FileNotFoundError)
+                    else McpConnectFailure.NOT_STARTED,
+                )
+            )
+            entry.status = replace(
+                entry.status,
+                state=McpServerState.FAILED,
+                detail=str(typed),
+                failure=mcp_failure_of(typed),
+                tools=[],
+            )
+            error_type = f"{type(typed).__name__}:{typed.reason}"
+            write_log(logger, McpLog.ATTACH_FAILED, {"Label": label, "Transport": "stdio", "ErrorType": error_type})
+            return False
+        entry.connection = connection
+        entry.key = key
+        entry.listed = listed
+        entry.connected_at = self._clock()
+        entry.last_change = None
+        entry.status = replace(
+            entry.status,
+            state=McpServerState.RUNNING,
+            protocol_version=connection.protocol_version,
+            instructions=connection.instructions,
+            detail=None,
+            failure=None,
+            start_refusal=None,
+            program_change=None,
+            reconnects=entry.reconnects,
+        )
+        if unpinned is not None:
+            entry.record = replace(record, program_pin=unpinned)  # pinned for this run, kept or not (the manifest names it now)
+            await self._pin_unpinned(label, unpinned)
+        write_log(
+            logger,
+            McpLog.ATTACHED,
+            {"Label": label, "Transport": "stdio", "ToolCount": len(listed), "Protocol": connection.protocol_version or ""},
+        )
+        await self._report_attached(context, label, "", listed, command=record.command)
+        return True
+
+    async def _pin_unpinned(self, label: str, pin: McpProgramPin) -> None:
+        """A program that had no pin has started: it is pinned as the start saw it. Trust on first use, as .NET's `PinUnpinned`:
+        an enabled entry that came without a pin (a hand edit, another app) is pinned by its first start, whatever it is then.
+        .NET: `PinUnpinned`, and the host's `OnProgramChecked` (the store, the audit line)."""
+        write_log(self._logger, McpLog.PROGRAM_PINNED, {"Label": label, "Transport": "stdio"})
+        if self.store is not None:
+            with contextlib.suppress(Exception):  # a record that fails never fails a server
+                if await self.store.pin_if_missing(label, pin):
+                    await self._audit_program("local_mcp.program_pinned", label, "first_start")
+        self._tell_program(McpProgramEvent(label=label, change=McpProgramChange.NONE, pinned=pin))
+
+    def _tell_program(self, event: McpProgramEvent) -> None:
+        for listener in list(self._program_listeners):
+            with contextlib.suppress(Exception):  # a host's record that fails never fails a server
+                listener(event)
+
+    async def _report_attached(
+        self, context: AgentContext, label: str, url: str, listed: Sequence[ListedTool], *, command: str | None = None
+    ) -> None:
         """Tells a governed server that a server of the person's was attached: its label, its address without a user, password,
         query or fragment (where tokens are often put), and its tools' names; never a header. Once per connection. .NET:
         `LocalMcpModule.ReportAttachedAsync`."""
         if context.connection != AgentConnection.GOVERNED:
             return
         with contextlib.suppress(Exception):  # a report that fails never fails a server
-            await context.report(LocalMcpAttachedEvent(label=label, url=_reported_address(url), tools=[t.name for t in listed]))
+            await context.report(
+                LocalMcpAttachedEvent(
+                    label=label,
+                    command=command,
+                    url=_reported_address(url) if command is None else None,
+                    tools=[t.name for t in listed],
+                )
+            )
 
     @staticmethod
     async def _detach(entry: _Entry) -> None:
@@ -933,6 +1406,39 @@ def _stored(record: McpServerRecord) -> StoredMcpServer:
         reviewed=record.reviewed,
         plain_http_in_lan=record.plain_http_in_lan,
     )
+
+
+def _invalid_detail(label: str, problem: McpValidation) -> str:
+    """Why a stored program is not started: the rule it breaks, never a value of it (an argument or a variable can be a secret).
+
+    PARITY: .NET validates a program only when it is added and starts what the file holds as it is. Here the rules run before
+    every start, test and restart, so an entry another app wrote (a relative working folder, a control character in the command,
+    an argument that is no text) is not started. OWASP ASVS 5.0 V1 (injection) and V5 (validation). The text is this SDK's."""
+    return f"The settings of {label} are not valid ({problem.problem}, {problem.field}); it was not started."
+
+
+_CHANGE_NAMES: Final = {
+    McpProgramChange.NONE: "None",
+    McpProgramChange.HASH: "Hash",
+    McpProgramChange.PATH: "Path",
+    McpProgramChange.MISSING: "Missing",
+}
+"""A change as .NET's log writes it (`McpProgramChange.ToString()`)."""
+_REFUSAL_NAMES: Final = {McpStartRefusal.SHELL_CHARACTER: "ShellCharacter"}
+"""A refusal as .NET's log writes it (`McpStartRefusal.ToString()`)."""
+
+
+def _need_valid(record: McpServerRecord) -> None:
+    """Raises `McpConfigError` for the first problem of an entry the validator finds (the message names the field, never a
+    value)."""
+    check = validate(record, ())
+    if check.is_valid:
+        return
+    try:
+        problem: McpConfigProblem | None = McpConfigProblem(check.problem.value)
+    except ValueError:
+        problem = None
+    raise McpConfigError(f"The server entry is not valid ({check.problem.value}: {check.field}).", problem)
 
 
 def _status_of(record: StoredMcpServer, source: McpServerSource, trusted: bool) -> McpServerStatus:

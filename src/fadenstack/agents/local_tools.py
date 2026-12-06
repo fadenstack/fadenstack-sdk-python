@@ -2,8 +2,9 @@
 importing `@fadenstack/ui` (the architecture test), so the contract sits here, in the core, as .NET puts it in
 `Fadenstack.Agents` (`Fadenstack.LocalTools`): `@fadenstack/ui` builds its view models on `LocalToolsCatalog`, and
 `@fadenstack/mcp` implements it over the person's servers (`McpToolsCatalog`). TypeScript: `@fadenstack/agents`
-`localTools.ts`. .NET: `LocalTools.cs`, without what only a program on a computer has: a browser starts no program, so there
-is no stdio server, environment, working folder or scan; and an import is a pasted configuration.
+`localTools.ts`. .NET: `LocalTools.cs`. The Python SDK holds both: the address side is TypeScript's (a pasted configuration is
+imported by text), and what only a program on a computer has is .NET's (a stdio server with its arguments, working folder and
+environment, the program's pin, the import of another app's file and the scan).
 
 Python adaptations: the string unions are `StrEnum`s with TypeScript's values; the values are frozen dataclasses, their
 lists are tuples; the two drafts are plain (mutable) dataclasses, as the sheet edits them; durations are `timedelta`
@@ -31,14 +32,23 @@ __all__ = [
     "ImportProblem",
     "ImportSkipInfo",
     "ImportSkipReason",
+    "ImportSourceKind",
     "LocalPlainHttpRefusal",
+    "LocalProgramChange",
     "LocalServerFailure",
     "LocalServerInfo",
     "LocalServerState",
+    "LocalStartRefusal",
     "LocalToolClass",
     "LocalToolInfo",
     "LocalToolRaise",
     "LocalToolsCatalog",
+    "PortRangeInfo",
+    "ScanAppInfo",
+    "ScanFindingInfo",
+    "ScanFindingState",
+    "ScanOptionsInfo",
+    "ScanResultInfo",
     "SecretPairDraft",
     "ServerDraft",
     "ServerProblem",
@@ -86,6 +96,29 @@ class LocalServerState(StrEnum):
     RUNNING = "running"
     FAILED = "failed"
     NOT_ALLOWED = "notAllowed"
+    PROGRAM_CHANGED = "programChanged"
+    """The program (or its script) is not the one the person added: another file, other content, or gone. It does not run until
+    the person says "Use the new program" or removes it (`LocalServerInfo.program_change` says what differs). .NET:
+    `ProgramChanged`."""
+
+
+class LocalProgramChange(StrEnum):
+    """What differs about a local server's program since the person added it (the MCP module's reason, in the view's terms).
+    .NET: `LocalProgramChange`."""
+
+    HASH = "hash"
+    """A file has other content than when it was pinned."""
+    PATH = "path"
+    """The command now names another file."""
+    MISSING = "missing"
+    """The program or its script is not there."""
+
+
+class LocalStartRefusal(StrEnum):
+    """Why a program server was not started (the MCP module's reason, in the view's terms). .NET: `LocalStartRefusal`."""
+
+    SHELL_CHARACTER = "shellCharacter"
+    """A `.cmd` or `.bat` program runs through `cmd.exe`, and an argument holds a character it reads as a command."""
 
 
 class LocalToolClass(StrEnum):
@@ -149,7 +182,7 @@ class LocalServerInfo:
 
     label: str
     where: str
-    """The address (a browser starts no program)."""
+    """The program's name or the address."""
     enabled: bool
     state: LocalServerState
     tools_changed: bool
@@ -158,7 +191,7 @@ class LocalServerInfo:
     """Where it came from: "typed" or the configuration it was imported from (`mcpServers`, `servers`)."""
     tools: tuple[LocalToolInfo, ...]
     secret_names: tuple[str, ...]
-    """The names, never the values, of the headers the server takes. TypeScript: `secretNames`."""
+    """The names, never the values, of the environment variables or headers the server takes. TypeScript: `secretNames`."""
     missing_values: tuple[str, ...]
     """The names among `secret_names` that have no value. TypeScript: `missingValues`."""
     call_timeout: timedelta
@@ -180,6 +213,18 @@ class LocalServerInfo:
     `runningSince`."""
     plain_http_refusal: LocalPlainHttpRefusal | None = None
     """Why a connection over plain http was refused; `None` when it was not. TypeScript: `plainHttpRefusal`."""
+    is_program: bool = False
+    """The server starts a program (otherwise it is an address). .NET: `IsProgram`."""
+    start_refusal: LocalStartRefusal | None = None
+    """Why the program was not started; `None` when it was not refused. .NET: `StartRefusal`."""
+    program_change: LocalProgramChange | None = None
+    """What differs about the program (`LocalServerState.PROGRAM_CHANGED`); `None` otherwise. .NET: `ProgramChange`."""
+    only_runner_checked: bool = False
+    """The program is a runner (`npx`, `uvx`, `docker`, ...) and no script among its arguments is pinned: only the runner is
+    checked, and the package it fetches can change. .NET: `OnlyRunnerChecked`."""
+    program_pinned: bool = False
+    """The program has a pin: it is checked before every start. False for an entry kept before pins, until its next start.
+    .NET: `ProgramPinned`."""
 
 
 @dataclass(slots=True)
@@ -204,6 +249,14 @@ class ServerDraft:
     headers: list[SecretPairDraft] = field(default_factory=list[SecretPairDraft])
     call_timeout: timedelta = timedelta(seconds=120)
     """TypeScript: `callTimeoutSeconds`."""
+    is_program: bool = False
+    """The draft starts a program (`command`, `arguments`, `working_folder`, `environment`) instead of using an address (`url`,
+    `headers`). PARITY: .NET's default is a program; here the default stays an address, as the draft's positional shape is
+    TypeScript's. .NET: `IsProgram`."""
+    command: str = ""
+    arguments: list[str] = field(default_factory=list[str])
+    working_folder: str = ""
+    environment: list[SecretPairDraft] = field(default_factory=list[SecretPairDraft])
 
 
 def new_server_draft() -> ServerDraft:
@@ -214,7 +267,7 @@ def new_server_draft() -> ServerDraft:
 def clear_server_secrets(draft: ServerDraft) -> None:
     """Forgets every typed header value of a draft (a draft is not kept once it was saved or tested). TypeScript:
     `clearServerSecrets`."""
-    for pair in draft.headers:
+    for pair in (*draft.headers, *draft.environment):
         pair.value = ""
 
 
@@ -225,6 +278,9 @@ class ServerProblem(StrEnum):
     LABEL_MISSING = "labelMissing"
     LABEL_INVALID = "labelInvalid"
     LABEL_TAKEN = "labelTaken"
+    COMMAND_MISSING = "commandMissing"
+    COMMAND_INVALID = "commandInvalid"
+    FOLDER_NOT_ABSOLUTE = "folderNotAbsolute"
     NAME_INVALID = "nameInvalid"
     VALUE_INVALID = "valueInvalid"
     ADDRESS_MISSING = "addressMissing"
@@ -244,6 +300,8 @@ class TestOutcome(StrEnum):
     """The policy does not allow local servers: nothing was sent."""
     STARTED = "started"
     FAILED = "failed"
+    PROGRAM_CHANGED = "programChanged"
+    """The saved program is not the one the person added: nothing was started (`LocalServerState.PROGRAM_CHANGED`)."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -255,6 +313,8 @@ class ServerTestInfo:
     error: str | None = None
     plain_http: LocalPlainHttpRefusal | None = None
     """Why plain http to the server was refused, when it was: nothing was sent. TypeScript: `plainHttp`."""
+    start_refusal: LocalStartRefusal | None = None
+    """Why the program was not started, when it was refused: the view says it in its own words. .NET: `StartRefusal`."""
 
 
 class ImportProblem(StrEnum):
@@ -266,6 +326,19 @@ class ImportProblem(StrEnum):
     NOT_JSON = "notJson"
     NO_SERVER_LIST = "noServerList"
     TOO_LARGE = "tooLarge"
+    NOT_FOUND = "notFound"
+    """The file is not there (the import of another app's file)."""
+    UNREADABLE = "unreadable"
+    """The file cannot be read or is not JSON."""
+
+
+class ImportSourceKind(StrEnum):
+    """The programs whose server list can be imported. .NET: `ImportSourceKind`."""
+
+    CLAUDE_DESKTOP = "claudeDesktop"
+    VS_CODE = "vsCode"
+    CURSOR = "cursor"
+    PROJECT_FILE = "projectFile"
 
 
 class ImportNote(StrEnum):
@@ -273,6 +346,16 @@ class ImportNote(StrEnum):
 
     HEADERS_LEFT_OUT = "headersLeftOut"
     """One or more headers were left out (a placeholder or not text); `detail` names them."""
+    NEEDS_VALUE = "needsValue"
+    """VS Code asks for a value when the server starts; it is empty here and the server stays off. .NET: `NeedsValue`."""
+    HAS_PLACEHOLDERS = "hasPlaceholders"
+    """Placeholders that are not expanded are kept as written. .NET: `HasPlaceholders`."""
+    IGNORED_FIELDS = "ignoredFields"
+    """Fields this app does not use were left out (`detail` names them). .NET: `IgnoredFields`."""
+    RENAMED = "renamed"
+    """The name was not a valid label and became the entry's label. .NET: `Renamed`."""
+    WAS_OFF = "wasOff"
+    """The other program had the server switched off. .NET: `WasOff`."""
 
 
 class ImportSkipReason(StrEnum):
@@ -299,7 +382,9 @@ class ImportCandidateInfo:
     where: str
     notes: tuple[ImportNote, ...]
     detail: str | None = None
-    """The names of the headers that were left out."""
+    """The names of the headers (or fields) that were left out."""
+    original_name: str = ""
+    """The name the server had in the other app's file. .NET: `OriginalName`."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -308,6 +393,8 @@ class ImportSkipInfo:
     reason: ImportSkipReason
     problem: ServerProblem | None = None
     """The rule it breaks, with `not_valid`."""
+    detail: str | None = None
+    """The field that broke a rule, or the address without its query (an import of a file). .NET: `Detail`."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -319,6 +406,85 @@ class ImportPreview:
     problem: ImportProblem
     servers: tuple[ImportCandidateInfo, ...]
     skipped: tuple[ImportSkipInfo, ...]
+    path: str | None = None
+    """The file read (an import of another app's file). .NET: `Path`."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ScanOptionsInfo:
+    """What a scan looks at: the person ticks the places on the scan sheet. .NET: `ScanOptionsInfo`."""
+
+    other_apps: bool = True
+    """Other apps' MCP settings files."""
+    this_computer: bool = True
+    """Servers answering on this computer's loopback ports."""
+
+
+@dataclass(frozen=True, slots=True)
+class PortRangeInfo:
+    """A range of loopback ports a scan looks at, both ends included. .NET: `PortRangeInfo`."""
+
+    from_port: int
+    """`From` in .NET (`from` is a keyword here)."""
+    to_port: int
+    """`To` in .NET."""
+
+
+class ScanFindingState(StrEnum):
+    """What the person can do with a finding of a scan. .NET: `ScanFindingState`."""
+
+    NEW = "new"
+    """Not among the person's servers: it can be ticked and added."""
+    ALREADY_ADDED = "alreadyAdded"
+    """The person has a server that starts the same program or has the same address."""
+    NETWORK_LATER = "networkLater"
+    """An address that is not on this computer: a scan does not add it; the person types it in."""
+    NEEDS_VALUE = "needsValue"
+    """It can be added, but a value it needs is empty: it is added switched off."""
+    NOT_UNDERSTOOD = "notUnderstood"
+    """The entry could not be read; shown with the reason, not addable."""
+
+
+@dataclass(frozen=True, slots=True)
+class ScanAppInfo:
+    """One app the scan looked in: whether it is on this computer, and how many servers it had. .NET: `ScanAppInfo`."""
+
+    name: str
+    installed: bool
+    found: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ScanFindingInfo:
+    """One server a scan found. Names of secrets only, never a value; `id` is what `LocalToolsCatalog.add_found` takes. .NET:
+    `ScanFindingInfo`."""
+
+    id: str
+    label: str
+    found_in: str
+    """The app whose settings had it ("Claude Desktop"), or "This computer" for a server answering on a port."""
+    from_app: bool
+    """Found in another app's settings (otherwise answering on this computer)."""
+    is_program: bool
+    where: str
+    """The program with its arguments, or the address."""
+    state: ScanFindingState
+    secret_names: tuple[str, ...] = ()
+    server_name: str | None = None
+    """What a server answering on a port called itself."""
+    tool_count: int | None = None
+    detail: str | None = None
+    """Why it was not understood."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ScanResultInfo:
+    """What a scan found. .NET: `ScanResultInfo`."""
+
+    apps: tuple[ScanAppInfo, ...]
+    ports_checked: int
+    findings: tuple[ScanFindingInfo, ...]
+    seconds: float
 
 
 class CloudToolsStatus(StrEnum):
@@ -482,6 +648,48 @@ class LocalToolsCatalog(Protocol):
 
     async def restart(self, label: str) -> None:
         """Stops the server and starts it again (it holds from the next message)."""
+        ...
+
+    async def confirm_new_program(self, label: str) -> ServerProblem:
+        """ "Use the new program": the person confirms the program a changed server names now. It is pinned again and the
+        server starts with it. The problem when the command names no file that can be read now (nothing is changed). .NET:
+        `ConfirmNewProgramAsync`."""
+        ...
+
+    def find_import_file(self, source: ImportSourceKind) -> str | None:
+        """The file this computer has for the source, or `None`. .NET: `FindImportFile`."""
+        ...
+
+    async def read_import_file(self, source: ImportSourceKind, path: str | None) -> ImportPreview:
+        """Reads another program's server list. `path` `None`: this computer's own file for the source. .NET:
+        `ReadImportAsync`."""
+        ...
+
+    @property
+    def can_scan(self) -> bool:
+        """The host has a scanner: otherwise the page hides its Scan buttons. .NET: `CanScan`."""
+        ...
+
+    @property
+    def scan_app_names(self) -> Sequence[str]:
+        """The apps a scan can look in on this operating system, by name, in the order the sheet lists them. .NET:
+        `ScanAppNames`."""
+        ...
+
+    @property
+    def scan_port_ranges(self) -> Sequence[PortRangeInfo]:
+        """The loopback port ranges a scan looks at. .NET: `ScanPortRanges`."""
+        ...
+
+    async def scan(self, options: ScanOptionsInfo, progress: Callable[[int, int], None] | None = None) -> ScanResultInfo:
+        """Looks for MCP servers where the person ticked: reads and probes only, never starts a program, sends nothing off this
+        computer. `progress` gets the steps done and the steps in all; cancelling the awaiting task is Cancel. .NET:
+        `ScanAsync`."""
+        ...
+
+    async def add_found(self, result: ScanResultInfo, ids: Sequence[str]) -> int:
+        """Adds the findings with these ids from a scan's result (a finding that needs a value is added switched off); returns
+        how many were added. .NET: `AddFoundAsync`."""
         ...
 
     def on_changed(self, listener: Callable[[], None]) -> Callable[[], None]:

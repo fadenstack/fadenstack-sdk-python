@@ -39,6 +39,10 @@ class McpConnectFailure(StrEnum):
     UNAUTHORIZED = "unauthorized"
     PROTOCOL = "protocol"
     STOPPED = "stopped"
+    NOT_STARTED = "notStarted"
+    """A program could not be started, or ended before it answered. Programs only."""
+    PROGRAM_NOT_FOUND = "programNotFound"
+    """The command names no file that can be started. Programs only."""
 
 
 _REASONS: Final = {
@@ -49,6 +53,8 @@ _REASONS: Final = {
     McpConnectFailure.UNAUTHORIZED: "it refused the sign-in (check the headers)",
     McpConnectFailure.PROTOCOL: "it does not speak a version of MCP this app supports over HTTP",
     McpConnectFailure.STOPPED: "the attach was stopped",
+    McpConnectFailure.NOT_STARTED: "its program could not be started or ended before it answered",
+    McpConnectFailure.PROGRAM_NOT_FOUND: "its program was not found (check the command and the PATH)",
 }
 
 
@@ -93,7 +99,7 @@ class McpConnectError(McpError):
 
 class McpFailure(StrEnum):
     """What kind of failure a server had, for a panel's own words (sdk 0.3.1-rc.4); `McpServerStatus.failure`. The same
-    values as .NET's `McpFailure` (a device with no program start never sets `programNotFound` and `keptStopping` yet).
+    values as .NET's `McpFailure` (`programNotFound` and `keptStopping` are for programs).
     `detail` keeps the English. TypeScript: the string union `McpFailure` (same values)."""
 
     OTHER = "other"
@@ -106,9 +112,9 @@ class McpFailure(StrEnum):
 
 
 class McpConfigProblem(StrEnum):
-    """Which rule an entry breaks, so a host can say it in its own words: the plain-http rules and the form of the label, the
-    address and the headers. A rule with no code here is a limit the host need not word. .NET: `McpProblem`. TypeScript: the
-    string union `McpConfigProblem` (same values)."""
+    """Which rule an entry breaks, so a host can say it in its own words: the plain-http rules, the form of the label, the
+    address and the headers, and a program's command and working folder. A rule with no code here is a limit the host need
+    not word. .NET: `McpProblem`. TypeScript: the string union `McpConfigProblem` (same values)."""
 
     LABEL_MISSING = "labelMissing"
     LABEL_INVALID = "labelInvalid"
@@ -119,6 +125,9 @@ class McpConfigProblem(StrEnum):
     TOO_MANY_HEADERS = "tooManyHeaders"
     PLAIN_HTTP_WITH_HEADERS = "plainHttpWithHeaders"
     PLAIN_HTTP_NOT_LOCAL = "plainHttpNotLocal"
+    COMMAND_MISSING = "commandMissing"
+    COMMAND_INVALID = "commandInvalid"
+    FOLDER_NOT_ABSOLUTE = "folderNotAbsolute"
     IMPORT_EMPTY = "importEmpty"
     IMPORT_TOO_LARGE = "importTooLarge"
     IMPORT_NOT_JSON = "importNotJson"
@@ -181,7 +190,9 @@ def mcp_failure_of(error: object) -> McpFailure:
                 return McpFailure.SIGN_IN_REFUSED
             if current.reason == McpConnectFailure.STOPPED:
                 return McpFailure.STOPPED
-            if current.reason == McpConnectFailure.PROTOCOL:
+            if current.reason == McpConnectFailure.PROGRAM_NOT_FOUND:
+                return McpFailure.PROGRAM_NOT_FOUND
+            if current.reason in (McpConnectFailure.PROTOCOL, McpConnectFailure.NOT_STARTED):
                 return McpFailure.OTHER
             # unreachable: the cause may say more (an HTTP status)
             status = _status_of(current.__cause__)
@@ -195,6 +206,8 @@ def mcp_failure_of(error: object) -> McpFailure:
         status = _status_of(current)
         if status is not None:
             return McpFailure.SIGN_IN_REFUSED if status in (401, 403) else McpFailure.OTHER
+        if isinstance(current, FileNotFoundError):
+            return McpFailure.PROGRAM_NOT_FOUND  # a program that is not there (.NET: `FileNotFoundException`, Win32 error 2)
         if isinstance(current, (OSError, httpx2.TransportError)):
             return McpFailure.UNREACHABLE  # the request failed: refused, not found, TLS
         current = getattr(current, "__cause__", None)

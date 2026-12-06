@@ -9,8 +9,10 @@ Python adaptations:
   `SecretProtector` (DPAPI on Windows), read again under the lock `servers.dat.lock` before each change, and moved aside as
   `servers.dat.unreadable` at the next save when it could not be read. Where the protector does not encrypt, the list lives in
   memory only (`keeps_on_disk`), as in .NET.
-- An entry this SDK does not run (a program with a command, its arguments, environment and pin; any key a later version
-  wrote) is never dropped or changed: the file is edited as JSON, only the keys of an HTTP server this SDK owns are written.
+- A program entry (`command`, `arguments`, `workingFolder`, `environment`, `programPin`) is listed, saved and removed as an
+  HTTP one. A program is pinned when it is saved (`program_pin.pin_of`), as .NET's `Add` and `Update` pin it; `repin` and
+  `pin_if_missing` are .NET's `Repin` and `PinIfMissing`. Any key this SDK does not know (a later version's) is never dropped or
+  changed: the file is edited as JSON, and only the keys this SDK owns are written.
 - PARITY: an entry whose label is not `^[a-z0-9-]{1,32}$` (what .NET's reader keeps) is left in the file untouched and never
   listed, found, changed or removed; saving such a label is refused (`McpConfigError`, `LABEL_INVALID`). A file whose `version`
   is above 1 is listed but never changed (`McpStoreNewerVersionError`; .NET rewrites it as version 1).
@@ -32,14 +34,15 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Protocol, cast
 
-from fadenstack.agents.store_support import dotnet_json, parse_instant
+from fadenstack.agents.store_support import TimeText, dotnet_json, dotnet_time, parse_instant
 from fadenstack.agents.user_data import STANDALONE_PRINCIPAL, StorePrincipal
 from fadenstack.client.storage import paths
 from fadenstack.mcp.errors import McpConfigError, McpConfigProblem, McpStoreError, McpStoreNewerVersionError
+from fadenstack.mcp.program_pin import McpProgramPin, pin_of
 from fadenstack.mcp.servers import McpServerRecord, RaisedClass, record_of
 from fadenstack.secrets import (
     SecretProtectionError,
@@ -88,13 +91,15 @@ class McpAuditEntry:
     query or token), on or off, the version of the warning confirmed before turning it on, and who. .NET: `McpAuditEntry`."""
 
     event: str
-    """`local_mcp.plain_http`: the switch "Allow plain http on the local network"."""
+    """`local_mcp.plain_http`: the switch "Allow plain http on the local network"; for a program `local_mcp.program_changed` (it
+    did not start; the state is the kind: `hash`, `path`, `missing`), `local_mcp.program_confirmed` ("Use the new program") and
+    `local_mcp.program_pinned` (pinned at its first successful start; the state is `first_start`)."""
     at: datetime
     """When, an aware UTC time."""
     source: str
-    """The server's origin, `http://host[:port]`."""
+    """The server's origin, `http://host[:port]`; for a program the server's label, never a path."""
     state: str
-    """`on` or `off`."""
+    """`on` or `off`; for a program see `event`."""
     warning_version: str | None
     """The warning's version, when turning it on; None when turning it off. TypeScript: `warning_version`."""
     person: str
@@ -128,6 +133,17 @@ class McpServerStore(Protocol):
 
     async def remove(self, label: str) -> bool:
         """Removes the server; whether there was one."""
+        ...
+
+    async def repin(self, label: str) -> bool:
+        """The person confirmed the program as it is now ("Use the new program"): it is pinned again. False when there is no
+        such program server, or its command names no file that can be read (nothing is changed then). .NET: `Repin`."""
+        ...
+
+    async def pin_if_missing(self, label: str, pin: McpProgramPin) -> bool:
+        """Pins a program that has no pin yet (an entry kept before pins: it is pinned at its next successful start, once) to
+        `pin`, the program as that start saw it. False when there is no such server or it has a pin already. .NET:
+        `PinIfMissing`."""
         ...
 
     def on_changed(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -183,8 +199,36 @@ def _stored(record: McpServerRecord, *, unreadable: bool = False) -> StoredMcpSe
         imported_from=record.imported_from,
         reviewed=record.reviewed,
         plain_http_in_lan=record.plain_http_in_lan,
+        command=record.command,
+        arguments=tuple(record.arguments),
+        working_folder=record.working_folder,
+        environment=dict(record.environment),
+        program_pin=record.program_pin,
         headers_unreadable=unreadable,
     )
+
+
+def _same_program(a: McpServerRecord | None, b: McpServerRecord) -> bool:
+    """The same file is started: the command, its first argument (a script) and the folder it starts in are the same. .NET:
+    `McpServerStore.SameProgram`."""
+    return (
+        a is not None
+        and a.is_program
+        and b.is_program
+        and a.command == b.command
+        and (a.arguments[0] if a.arguments else "") == (b.arguments[0] if b.arguments else "")
+        and (a.working_folder or "") == (b.working_folder or "")
+    )
+
+
+def _pinned(server: McpServerRecord, old: McpServerRecord | None) -> McpServerRecord:
+    """The record with its pin as .NET's `Add` and `Update` set it: a program is pinned as it is now, whatever pin it came with
+    (adding it is the person's word on it); one that stays the same program keeps its pin (an edit of the timeout is no word on
+    the program); an address has none."""
+    if not server.is_program:
+        return replace(server, program_pin=None)
+    pin = old.program_pin if _same_program(old, server) and old is not None else pin_of(server)
+    return replace(server, program_pin=pin)
 
 
 class MemoryMcpServerStore:
@@ -212,7 +256,8 @@ class MemoryMcpServerStore:
         return _stored(found) if found is not None else None
 
     async def save(self, server: McpServerRecord, previous_label: str | None = None) -> None:
-        kept = _copy(server)
+        old = self._servers.get(previous_label if previous_label is not None else server.label)
+        kept = _copy(await asyncio.to_thread(_pinned, server, old))
         for other in self._servers:
             if other not in (kept.label, previous_label) and _same_label(other, kept.label):
                 raise McpStoreError(f"The label '{kept.label}' is taken.")
@@ -230,6 +275,23 @@ class MemoryMcpServerStore:
         if had:
             self._observers.tell()
         return had
+
+    async def repin(self, label: str) -> bool:
+        found = self._servers.get(label)
+        pin = await asyncio.to_thread(pin_of, found) if found is not None and found.is_program else None
+        if found is None or pin is None:
+            return False
+        self._servers[label] = replace(found, program_pin=pin)
+        self._observers.tell()
+        return True
+
+    async def pin_if_missing(self, label: str, pin: McpProgramPin) -> bool:
+        found = self._servers.get(label)
+        if found is None or not found.is_program or found.program_pin is not None:
+            return False
+        self._servers[label] = replace(found, program_pin=pin)
+        self._observers.tell()
+        return True
 
     def on_changed(self, listener: Callable[[], None]) -> Callable[[], None]:
         return self._observers.add(listener)
@@ -250,6 +312,11 @@ def _copy(server: McpServerRecord) -> McpServerRecord:
         imported_from=server.imported_from,
         reviewed=server.reviewed,
         plain_http_in_lan=server.plain_http_in_lan,
+        command=server.command,
+        arguments=server.arguments,
+        working_folder=server.working_folder,
+        environment=server.environment,
+        program_pin=server.program_pin,
     )
 
 
@@ -336,8 +403,30 @@ class _Held:
             self._lock.release()
 
 
-def _pairs(value: object) -> dict[str, str]:
-    """`[{"name":..,"value":..}, ...]` as a mapping; a pair that is not two texts is left out."""
+_NOT_TEXT: Final = "\0"
+"""What stands for a program's argument or variable that is no text in the file. The validator refuses a NUL, so such an entry is
+never started with a list other than the one in the file (the pin would still pass). PARITY: .NET's file shape types these as
+text, so it cannot read such an entry at all."""
+
+
+MAX_LIST_BYTES: Final = 4 * 1024 * 1024
+"""The largest `servers.dat` that is read. PARITY: .NET reads the file whole with no limit; a file over this is unreadable (kept
+aside at the next save, as a damaged one is) so that a huge file cannot exhaust memory. OWASP ASVS 5.0 V15 (resource limits)."""
+
+
+def _read_bounded(path: str) -> bytes:
+    """`read_shared`, refused (`ValueError`) when the file is larger than `MAX_LIST_BYTES`."""
+    if os.path.getsize(path) > MAX_LIST_BYTES:
+        raise ValueError("The list is too large.")
+    data = read_shared(path)
+    if len(data) > MAX_LIST_BYTES:
+        raise ValueError("The list is too large.")
+    return data
+
+
+def _pairs(value: object, *, keep_bad: bool = False) -> dict[str, str]:
+    """`[{"name":..,"value":..}, ...]` as a mapping; a pair that is not two texts is left out (a program's variable whose value
+    is no text stays, as `_NOT_TEXT`, with `keep_bad`)."""
     result: dict[str, str] = {}
     if isinstance(value, list):
         for pair in cast("list[object]", value):
@@ -346,28 +435,73 @@ def _pairs(value: object) -> dict[str, str]:
                 name, text = item.get("name"), item.get("value")
                 if isinstance(name, str) and isinstance(text, str):
                     result[name] = text
+                elif isinstance(name, str) and keep_bad:
+                    result[name] = _NOT_TEXT
     return result
 
 
 def _is_http(raw: object) -> bool:
-    """An entry this SDK runs: an address, not a program (.NET: `Command` is null)."""
+    """An entry that is an address, not a program (.NET: `Command` is null)."""
     if not isinstance(raw, dict):
         return False
     item = cast("dict[str, object]", raw)
     return isinstance(item.get("label"), str) and isinstance(item.get("url"), str) and item.get("command") is None
 
 
+def _is_program(raw: object) -> bool:
+    """An entry that starts a program (.NET: `Command` is set)."""
+    if not isinstance(raw, dict):
+        return False
+    item = cast("dict[str, object]", raw)
+    return isinstance(item.get("label"), str) and isinstance(item.get("command"), str)
+
+
 def _listed(raw: object) -> bool:
-    """An entry the module is offered: an HTTP entry whose label the .NET reader keeps (`^[a-z0-9-]{1,32}$`).
+    """An entry the module is offered: an address or a program whose label the .NET reader keeps (`^[a-z0-9-]{1,32}$`).
 
     PARITY: .NET's `Parse` drops every entry whose label fails `McpServerValidator.IsLabel`, and its next save writes the list
     without it. TypeScript (and `check_server`) allow wider labels. An entry with such a label stays in the file untouched, and
     is never listed, found, changed or removed here, so what the other apps see of the list is what this store sees."""
-    return _is_http(raw) and _SHARED_LABEL.fullmatch(cast("str", cast("dict[str, object]", raw)["label"])) is not None
+    return (_is_http(raw) or _is_program(raw)) and _SHARED_LABEL.fullmatch(
+        cast("str", cast("dict[str, object]", raw)["label"])
+    ) is not None
+
+
+_NEVER: Final = datetime(1, 1, 1, tzinfo=UTC)
+"""What .NET's `DateTimeOffset` reads when a pin has no time."""
+
+
+def _pin_view(raw: object) -> McpProgramPin | None:
+    """A pin as .NET's reader keeps it: one with a path and a hash."""
+    if not isinstance(raw, dict):
+        return None
+    item = cast("dict[str, object]", raw)
+    path, sha = item.get("path"), item.get("sha256")
+    if not isinstance(path, str) or path == "" or not isinstance(sha, str) or sha == "":
+        return None
+    script, script_sha, at = item.get("scriptPath"), item.get("scriptSha256"), item.get("pinnedAt")
+    return McpProgramPin(
+        path=path,
+        sha256=sha,
+        script_path=script if isinstance(script, str) else None,
+        script_sha256=script_sha if isinstance(script_sha, str) else None,
+        pinned_at=(parse_instant(at) if isinstance(at, str) else None) or _NEVER,
+    )
+
+
+def _pin_raw(pin: McpProgramPin) -> dict[str, Any]:
+    """A pin as .NET writes it: its keys in its order, a missing script left out."""
+    raw: dict[str, Any] = {"path": pin.path, "sha256": pin.sha256}
+    if pin.script_path is not None:
+        raw["scriptPath"] = pin.script_path
+    if pin.script_sha256 is not None:
+        raw["scriptSha256"] = pin.script_sha256
+    raw["pinnedAt"] = TimeText(dotnet_time(pin.pinned_at))
+    return raw
 
 
 def _view(raw: Mapping[str, Any]) -> StoredMcpServer:
-    """An HTTP entry of the file as the SDK's record. A key this SDK does not know is ignored here and kept in the file."""
+    """An entry of the file as the SDK's record. A key this SDK does not know is ignored here and kept in the file."""
     enabled = raw.get("enabled", True) is True
     seconds = raw.get("callTimeoutSeconds")
     timeout = (
@@ -383,10 +517,13 @@ def _view(raw: Mapping[str, Any]) -> StoredMcpServer:
         for tool, word in cast("dict[str, object]", tool_classes).items():
             if isinstance(word, str) and word.lower() in ("read", "write"):
                 raised[tool] = RaisedClass(word.lower())
+    program = _is_program(raw)
+    arguments = raw.get("arguments")
+    folder = raw.get("workingFolder")
     return StoredMcpServer(
         label=cast("str", raw["label"]),
-        url=cast("str", raw["url"]),
-        headers=_pairs(raw.get("headers")),
+        url="" if program else cast("str", raw["url"]),
+        headers={} if program else _pairs(raw.get("headers")),
         enabled=enabled,
         trusted=raw.get("trusted") is True,
         tool_classes=raised,
@@ -394,6 +531,13 @@ def _view(raw: Mapping[str, Any]) -> StoredMcpServer:
         imported_from=origin if isinstance(origin, str) and origin not in ("", _TYPED_ORIGIN) else None,
         reviewed=raw.get("reviewed") is not False,
         plain_http_in_lan=raw.get("plainHttpInLan") is True,
+        command=cast("str", raw["command"]) if program else None,
+        arguments=tuple(a if isinstance(a, str) else _NOT_TEXT for a in cast("list[object]", arguments))
+        if program and isinstance(arguments, list)
+        else (),
+        working_folder=folder if program and isinstance(folder, str) else None,
+        environment=_pairs(raw.get("environment"), keep_bad=True) if program else {},
+        program_pin=_pin_view(raw.get("programPin")) if program else None,
     )
 
 
@@ -409,6 +553,11 @@ def _same_view(a: McpServerRecord, b: McpServerRecord) -> dict[str, bool]:
         "reviewed": a.reviewed == b.reviewed,
         "url": a.url == b.url,
         "label": a.label == b.label,
+        "command": a.command == b.command,
+        "arguments": tuple(a.arguments) == tuple(b.arguments),
+        "workingFolder": a.working_folder == b.working_folder,
+        "environment": dict(a.environment) == dict(b.environment),
+        "programPin": a.program_pin == b.program_pin,
     }
 
 
@@ -423,9 +572,13 @@ def _timeout_seconds(timeout: timedelta | None) -> int:
 
 
 def _merged(old: Mapping[str, Any] | None, record: McpServerRecord) -> dict[str, Any]:
-    """The entry as the file keeps it: the old entry with every key it had (a later version's too), and the keys of an HTTP
-    server this SDK owns set from `record` where they differ from what the old entry says, so an entry written by .NET keeps
-    its own spelling (the order and the duplicates of its headers, a timeout of 120) when nothing about it changed."""
+    """The entry as the file keeps it: the old entry with every key it had (a later version's too), and the keys this SDK owns
+    set from `record` where they differ from what the old entry says, so an entry written by .NET keeps its own spelling (the
+    order and the duplicates of its headers or environment, a timeout of 120) when nothing about it changed. An entry that
+    changes its kind (an address becomes a program, or the other way) is written anew: .NET writes an entry from its own
+    fields, so the keys of the other kind go."""
+    if old is not None and _is_program(old) != record.is_program:
+        old = None
     out: dict[str, Any] = dict(old) if old is not None else {}
     same: dict[str, bool] = _same_view(_view(old), record) if old is not None else {}
 
@@ -444,8 +597,27 @@ def _merged(old: Mapping[str, Any] | None, record: McpServerRecord) -> dict[str,
 
     out["label"] = record.label
     put("enabled", record.enabled, keep=same.get("enabled", False))
-    put("url", record.url, keep=same.get("url", False))
-    put("headers", [{"name": n, "value": v} for n, v in record.headers.items()], keep=same.get("headers", False))
+
+    def pairs(values: Mapping[str, str]) -> list[dict[str, str]]:
+        return [{"name": n, "value": v} for n, v in values.items()]
+
+    def arrays(key: str, value: list[Any], *, owned: bool) -> None:
+        """The three arrays .NET always writes (`arguments`, `environment`, `headers`): the ones of the kind this entry is hold
+        its values; the others are written empty, and an entry that has them already keeps them as they are."""
+        if old is not None and ((not owned and key in old) or (owned and same.get(key, False))):
+            return
+        out[key] = value
+
+    program = record.is_program
+    if program:
+        put("command", record.command, keep=same.get("command", False))
+    arrays("arguments", list(record.arguments) if program else [], owned=program)
+    if program:
+        optional("workingFolder", record.working_folder, keep=same.get("workingFolder", False))
+    arrays("environment", pairs(record.environment) if program else [], owned=program)
+    if not program:
+        put("url", record.url, keep=same.get("url", False))
+    arrays("headers", pairs(record.headers) if not program else [], owned=not program)
     put("callTimeoutSeconds", _timeout_seconds(record.call_timeout), keep=same.get("callTimeoutSeconds", False))
     put("origin", record.imported_from or _TYPED_ORIGIN, keep=same.get("origin", False))
     optional("trusted", True if record.trusted else None, keep=same.get("trusted", False))
@@ -454,7 +626,14 @@ def _merged(old: Mapping[str, Any] | None, record: McpServerRecord) -> dict[str,
         {tool: str(raised) for tool, raised in record.tool_classes.items()} or None,
         keep=same.get("toolClasses", False),
     )
-    optional("plainHttpInLan", True if record.plain_http_in_lan else None, keep=same.get("plainHttpInLan", False))
+    if not record.is_program:
+        optional("plainHttpInLan", True if record.plain_http_in_lan else None, keep=same.get("plainHttpInLan", False))
+    else:
+        optional(
+            "programPin",
+            _pin_raw(record.program_pin) if record.program_pin is not None else None,
+            keep=same.get("programPin", False),
+        )
     # PARITY: `reviewed` is a key only this SDK writes (.NET has no "imported, not switched on yet"); a .NET save drops it.
     optional("reviewed", False if not record.reviewed else None, keep=same.get("reviewed", False))
     return out
@@ -526,6 +705,12 @@ class FileMcpServerStore:
         return await asyncio.to_thread(self._get, label)
 
     async def save(self, server: McpServerRecord, previous_label: str | None = None) -> None:
+        # A program is hashed before the list's gate and lock: a big program must not hold up another app's change.
+        if server.is_program:
+            old = await self.get(previous_label if previous_label is not None else server.label)
+            server = await asyncio.to_thread(_pinned, server, old)
+        else:
+            server = _pinned(server, None)
         if await asyncio.to_thread(self._save, server, previous_label):
             self._observers.tell()  # a save that changes nothing tells nobody, as .NET's `SetEnabled` and `SetTrusted` do
 
@@ -534,6 +719,20 @@ class FileMcpServerStore:
         if had:
             self._observers.tell()
         return had
+
+    async def repin(self, label: str) -> bool:
+        found = await self.get(label)
+        pin = await asyncio.to_thread(pin_of, found) if found is not None and found.is_program else None
+        if pin is None or not await asyncio.to_thread(self._set_pin, label, pin, only_if_missing=False):
+            return False
+        self._observers.tell()
+        return True
+
+    async def pin_if_missing(self, label: str, pin: McpProgramPin) -> bool:
+        if not await asyncio.to_thread(self._set_pin, label, pin, only_if_missing=True):
+            return False
+        self._observers.tell()
+        return True
 
     async def labels_in_use(self) -> builtins.list[str]:
         """The label of every entry of the file, lower case: the servers this SDK runs and the ones it does not (programs), and
@@ -599,8 +798,8 @@ class FileMcpServerStore:
                 other = _label_of(entry)
                 if other is None:
                     continue
-                if not _is_http(entry):
-                    if _same_label(other, kept.label):  # an entry this SDK does not run keeps its label
+                if not (_is_http(entry) or _is_program(entry)):
+                    if _same_label(other, kept.label):  # an entry this SDK does not read keeps its label
                         raise McpStoreError(f"The label '{kept.label}' is taken.")
                 elif _listed(entry) and other not in (kept.label, previous_label) and _same_label(other, kept.label):
                     raise McpStoreError(f"The label '{kept.label}' is taken.")
@@ -631,6 +830,22 @@ class FileMcpServerStore:
             if at is None:
                 return False
             del self._raw[at]
+            self._write()
+            return True
+
+    def _set_pin(self, label: str, pin: McpProgramPin, *, only_if_missing: bool) -> bool:
+        """Sets the pin of a program entry under the gate and the lock; False when there is no such program, or (with
+        `only_if_missing`) it has a pin already."""
+        with self._gate, self._held():
+            self._refresh()
+            self._require_current_format()
+            at = self._index_of(label)
+            if at is None:
+                return False
+            entry = cast("dict[str, Any]", self._raw[at])
+            if not _is_program(entry) or (only_if_missing and _pin_view(entry.get("programPin")) is not None):
+                return False
+            entry["programPin"] = _pin_raw(pin)
             self._write()
             return True
 
@@ -691,7 +906,10 @@ class FileMcpServerStore:
         if not self.keeps_on_disk:
             return False
         try:
-            data = read_shared(self._file)
+            data = _read_bounded(self._file)
+        except ValueError:  # over the size limit: unreadable, kept aside at the next save, never overwritten silently
+            self.unreadable = True
+            return False
         except (FileNotFoundError, NotADirectoryError):
             # Gone: another app deleted the person's data. A list this store never had on disk stays (a save that failed).
             if self._seen is None:
@@ -708,7 +926,7 @@ class FileMcpServerStore:
             return False
         try:
             root, servers = self._parse(self._protector.unprotect(data))
-        except (SecretProtectionError, ValueError):
+        except (SecretProtectionError, ValueError, RecursionError, MemoryError):
             # Another key, or damaged: this store's list stays, and the next save keeps the file aside, as at the start.
             self._seen = digest
             self.unreadable = True
@@ -723,7 +941,10 @@ class FileMcpServerStore:
 
     @staticmethod
     def _parse(data: bytes) -> tuple[dict[str, Any], builtins.list[Any]]:
-        root = json.loads(data.decode("utf-8-sig"))
+        try:
+            root = json.loads(data.decode("utf-8-sig"))
+        except (RecursionError, MemoryError) as error:  # nested too deep: the file is unreadable, not a crash (ASVS 5.0 V1)
+            raise ValueError("The list is nested too deeply.") from error
         if not isinstance(root, dict):
             raise ValueError("The list is not an object.")
         file = cast("dict[str, Any]", root)
@@ -758,7 +979,7 @@ class FileMcpServerStore:
         if not self.keeps_on_disk or not os.path.exists(self._file):
             return
         try:
-            data = read_shared(self._file)
+            data = _read_bounded(self._file)
             self._seen = _sha256(data)
             self._root, self._raw = self._parse(self._protector.unprotect(data))
         except (OSError, SecretProtectionError, ValueError):
@@ -905,6 +1126,12 @@ class UserMcpServerStore:
 
     async def remove(self, label: str) -> bool:
         return await self.current.remove(label)
+
+    async def repin(self, label: str) -> bool:
+        return await self.current.repin(label)
+
+    async def pin_if_missing(self, label: str, pin: McpProgramPin) -> bool:
+        return await self.current.pin_if_missing(label, pin)
 
     async def append_audit(self, entry: McpAuditEntry) -> None:
         await self.current.append_audit(entry)

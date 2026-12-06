@@ -49,6 +49,7 @@ def test_local_server_state() -> None:
         "RUNNING": "running",
         "FAILED": "failed",
         "NOT_ALLOWED": "notAllowed",
+        "PROGRAM_CHANGED": "programChanged",
     }
 
 
@@ -77,6 +78,9 @@ def test_server_problem() -> None:
         "LABEL_MISSING": "labelMissing",
         "LABEL_INVALID": "labelInvalid",
         "LABEL_TAKEN": "labelTaken",
+        "COMMAND_MISSING": "commandMissing",
+        "COMMAND_INVALID": "commandInvalid",
+        "FOLDER_NOT_ABSOLUTE": "folderNotAbsolute",
         "NAME_INVALID": "nameInvalid",
         "VALUE_INVALID": "valueInvalid",
         "ADDRESS_MISSING": "addressMissing",
@@ -89,15 +93,29 @@ def test_server_problem() -> None:
 
 
 def test_the_test_outcome_import_and_cloud_enums() -> None:
-    assert {m.name: m.value for m in lt.TestOutcome} == {"NOT_ALLOWED": "notAllowed", "STARTED": "started", "FAILED": "failed"}
+    assert {m.name: m.value for m in lt.TestOutcome} == {
+        "NOT_ALLOWED": "notAllowed",
+        "STARTED": "started",
+        "FAILED": "failed",
+        "PROGRAM_CHANGED": "programChanged",
+    }
     assert {m.name: m.value for m in lt.ImportProblem} == {
         "NONE": "none",
         "EMPTY": "empty",
         "NOT_JSON": "notJson",
         "NO_SERVER_LIST": "noServerList",
         "TOO_LARGE": "tooLarge",
+        "NOT_FOUND": "notFound",
+        "UNREADABLE": "unreadable",
     }
-    assert {m.name: m.value for m in lt.ImportNote} == {"HEADERS_LEFT_OUT": "headersLeftOut"}
+    assert {m.name: m.value for m in lt.ImportNote} == {
+        "HEADERS_LEFT_OUT": "headersLeftOut",
+        "NEEDS_VALUE": "needsValue",
+        "HAS_PLACEHOLDERS": "hasPlaceholders",
+        "IGNORED_FIELDS": "ignoredFields",
+        "RENAMED": "renamed",
+        "WAS_OFF": "wasOff",
+    }
     assert {m.name: m.value for m in lt.ImportSkipReason} == {
         "PROGRAM": "program",
         "SSE": "sse",
@@ -316,6 +334,25 @@ class _Catalog:
 
     async def restart(self, label: str) -> None:
         return None
+
+    async def confirm_new_program(self, label: str) -> lt.ServerProblem:
+        return lt.ServerProblem.NONE
+
+    def find_import_file(self, source: lt.ImportSourceKind) -> str | None:
+        return None
+
+    async def read_import_file(self, source: lt.ImportSourceKind, path: str | None) -> lt.ImportPreview:
+        return lt.ImportPreview(problem=lt.ImportProblem.NOT_FOUND, servers=(), skipped=())
+
+    can_scan = False
+    scan_app_names: Sequence[str] = ()
+    scan_port_ranges: Sequence[lt.PortRangeInfo] = ()
+
+    async def scan(self, options: lt.ScanOptionsInfo, progress: Callable[[int, int], None] | None = None) -> lt.ScanResultInfo:
+        return lt.ScanResultInfo(apps=(), ports_checked=0, findings=(), seconds=0.0)
+
+    async def add_found(self, result: lt.ScanResultInfo, ids: Sequence[str]) -> int:
+        return 0
 
     def on_changed(self, listener: Callable[[], None]) -> Callable[[], None]:
         self.listeners.append(listener)

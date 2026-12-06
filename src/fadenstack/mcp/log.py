@@ -1,7 +1,11 @@
 """What the MCP module logs: server labels, transport kinds and tool counts -- never a URL, a header, tool names, arguments or
 results. TypeScript: `@fadenstack/mcp` `log.ts`. .NET: `Fadenstack.Mcp.Log`.
 
-Event ids 3000-3099, the .NET SDK's; the ones about processes and questions have no use here yet.
+Event ids 3000-3099, the .NET SDK's; the ones about a tool list that changed and about questions have no use here yet.
+
+PARITY: the TypeScript SDK's `ToolNameInvalid`, `StoreUnreadable` and `HeadersUnreadable` (3010 to 3012) share their numbers
+with .NET's `ProgramChanged`, `ProgramPinned` and `StartRefused`. Each keeps the number its SDK gave it, so two events of this
+category carry the same number here; they are told apart by their name.
 """
 
 from __future__ import annotations
@@ -39,6 +43,13 @@ class McpLog:
         "AttachFailed",
         LogLevel.WARNING,
         "MCP server {Label} ({Transport}) could not be attached ({ErrorType})",
+    )
+    RESTARTING: Final = define_log(
+        MCP_LOG_CATEGORY,
+        3003,
+        "Restarting",
+        LogLevel.WARNING,
+        "MCP server {Label} ({Transport}) stopped; starting it again (try {Attempt} of {Max})",
     )
     CALL_TIMED_OUT: Final = define_log(
         MCP_LOG_CATEGORY,
@@ -88,4 +99,25 @@ class McpLog:
         "HeadersUnreadable",
         LogLevel.WARNING,
         "The headers of MCP server {Label} could not be decrypted; the server was left off",
+    )
+    PROGRAM_CHANGED: Final = define_log(
+        MCP_LOG_CATEGORY,
+        3010,
+        "ProgramChanged",
+        LogLevel.WARNING,
+        "MCP server {Label} ({Transport}) was not started: its program changed since it was added ({Change})",
+    )
+    PROGRAM_PINNED: Final = define_log(
+        MCP_LOG_CATEGORY,
+        3011,
+        "ProgramPinned",
+        LogLevel.INFORMATION,
+        "MCP server {Label} ({Transport}) had no pinned program; it was pinned at this start",
+    )
+    START_REFUSED: Final = define_log(
+        MCP_LOG_CATEGORY,
+        3012,
+        "StartRefused",
+        LogLevel.WARNING,
+        "MCP server {Label} ({Transport}) was not started: an argument holds a character the command shell would run ({Reason})",
     )

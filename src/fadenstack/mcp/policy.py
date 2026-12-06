@@ -29,24 +29,39 @@ class LocalMcpPolicy(Protocol):
     `allow`, the user's developer mode, and the machine policy's `mcp`. An extension with further modes replaces it with its
     own; local configuration can only tighten this, never widen it. .NET: `ILocalMcpPolicy`."""
 
-    def decide(self, label: str, url: str, profile: AgentProfile, machine_policy: MachinePolicy) -> LocalMcpDecision:
-        """TypeScript: `decide(server, profile, machinePolicy)`, with the server's label and address as a pair."""
+    def decide(
+        self, label: str, url: str, profile: AgentProfile, machine_policy: MachinePolicy, program: str | None = None
+    ) -> LocalMcpDecision:
+        """TypeScript: `decide(server, profile, machinePolicy)`, with the server's label and address as a pair. `program`: for a
+        server that starts a program, the file it will really start (its command as given when none was found), and `url` is
+        empty; a policy is only given `program` for such a server."""
         ...
 
 
-def mcp_source_names(url: str) -> list[str]:
-    """The names a machine policy's `mcp` list can name a server by: its address, its origin, the address without a final
-    slash. TypeScript: `mcpSourceNames`."""
+def mcp_source_names(url: str, program: str | None = None) -> list[str]:
+    """The names a machine policy's `mcp` list can name a server by: for a program the file that will really start, its file
+    name and the file name without an extension (so an item naming a program matches that file and not only the word the person
+    typed); for an address its address, its origin, the address without a final slash. TypeScript: `mcpSourceNames` (the
+    address). .NET: `McpSources.Names`."""
+    names: list[str] = []
+    if program:
+        names.append(program)
+        name = program.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1]
+        if name != "":
+            names.append(name)
+            dot = name.rfind(".")
+            if dot > 0:
+                names.append(name[:dot])
     try:
         parsed = httpx2.URL(url)
     except httpx2.InvalidURL:
-        return []
+        return names
     if parsed.scheme == "" or parsed.host == "":
-        return []
+        return names
     host = f"[{parsed.host}]" if ":" in parsed.host else parsed.host
     origin = f"{parsed.scheme}://{host}" + (f":{parsed.port}" if parsed.port is not None else "")
     href = origin + (parsed.raw_path.decode("ascii") or "/") + (f"#{parsed.fragment}" if parsed.fragment else "")
-    return list(dict.fromkeys([href, origin, href.rstrip("/")]))
+    return list(dict.fromkeys([*names, href, origin, href.rstrip("/")]))
 
 
 class _CoreLocalMcpPolicy:
@@ -55,15 +70,18 @@ class _CoreLocalMcpPolicy:
     - governed: the profile's `local_mcp.mode` is `allow`, or the user's developer mode is on; absent or unknown means off;
     - standalone: the profile says `allow` unless the person switched local MCP off (the person's settings), and the machine
       policy (`mcp`) comes first: `forbidden` turns every server off, and a list allows only the servers whose source it names:
-      the address, its origin, or the address without a final slash (`mcp_source_names`). A label is the person's own word, so
-      it is never a source (as .NET's `McpSources`, which also takes a program's path);
+      the address, its origin, or the address without a final slash; for a program the file that will start, its file name, or
+      its file name without an extension (`mcp_source_names`). A label is the person's own word, so it is never a source (as
+      .NET's `McpSources`);
     - a server that was imported arrives off, whatever the policy says (the person switches each on;
       `McpServerRecord.enabled`).
 
     .NET: `CoreLocalMcpPolicy` with `McpSources.Decide`."""
 
-    def decide(self, label: str, url: str, profile: AgentProfile, machine_policy: MachinePolicy) -> LocalMcpDecision:
-        if not any(machine_policy.mcp.allows(name) for name in mcp_source_names(url)):
+    def decide(
+        self, label: str, url: str, profile: AgentProfile, machine_policy: MachinePolicy, program: str | None = None
+    ) -> LocalMcpDecision:
+        if not any(machine_policy.mcp.allows(name) for name in mcp_source_names(url, program)):
             return LocalMcpDecision(
                 allowed=False,
                 reason="The machine policy does not list this MCP source."

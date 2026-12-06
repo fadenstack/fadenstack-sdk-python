@@ -53,7 +53,9 @@ VS_CODE = """{
 }"""
 
 
-def test_reads_the_mcp_servers_shape_http_comes_in_a_program_and_the_old_sse_transport_are_listed_as_skipped() -> None:
+def test_reads_the_mcp_servers_shape_http_and_a_program_come_in_off_and_the_old_sse_transport_is_listed_as_skipped() -> None:
+    """PARITY: TypeScript lists a program as skipped (a browser starts none); the .NET SDK, and so this one, takes it in, off and
+    not reviewed, with its command, arguments and environment (`McpImportTests`: `filesystem`, `Brave Search`)."""
     result = parse_mcp_config(CLAUDE_DESKTOP)
 
     assert result.shape == McpImportShape.MCP_SERVERS
@@ -67,24 +69,39 @@ def test_reads_the_mcp_servers_shape_http_comes_in_a_program_and_the_old_sse_tra
             tool_classes={},
             reviewed=False,
             imported_from="mcpServers",
-        )
+        ),
+        McpServerRecord(
+            label="files",
+            command="npx",
+            arguments=("-y", "@modelcontextprotocol/server-filesystem", "C:\\Users"),
+            environment={"TOKEN": "t"},
+            enabled=False,
+            trusted=False,
+            tool_classes={},
+            reviewed=False,
+            imported_from="mcpServers",
+        ),
     ]
+    assert result.servers[1].is_program
+    assert result.servers[1].program_pin is None  # the store pins it when it keeps it
     assert [(s.label, s.kind, s.reason) for s in result.skipped] == [
-        ("files", McpImportSkipKind.STDIO, "It starts a program on this computer, which this SDK does not do."),
         ("old-sse", McpImportSkipKind.SSE, "It uses the old SSE transport, which this app does not support."),
     ]
 
 
 def test_reads_vs_codes_servers_shape_with_its_type_comments_and_trailing_commas_and_leaves_out_a_placeholder_header() -> None:
+    """PARITY: the program `local-tool` (`type: stdio`) comes in off, as .NET takes it; TypeScript skips it."""
     result = parse_mcp_config(VS_CODE)
 
     assert result.shape == McpImportShape.SERVERS
     assert [(s.label, s.url, dict(s.headers), s.imported_from) for s in result.servers] == [
         ("docs", "https://docs.example.com/mcp", {"X-Team": "red"}, "servers"),
+        ("local-tool", "", {}, "servers"),
         ("lan", "http://localhost:3001/mcp", {}, "servers"),
     ]
-    assert [(s.label, s.kind) for s in result.skipped] == [("local-tool", McpImportSkipKind.STDIO)]
-    assert "this SDK does not do" in result.skipped[0].reason  # PARITY: TypeScript checks "a browser cannot do"
+    tool = result.servers[1]
+    assert (tool.command, tool.arguments, tool.enabled, tool.reviewed) == ("uvx", ("mcp-server-time",), False, False)
+    assert result.skipped == []
     assert result.notes == [
         "docs: the header 'X-Api-Key' was left out (its value is a placeholder this app cannot fill; add it by hand)."
     ]
@@ -192,15 +209,23 @@ async def test_keeps_the_http_servers_off_leaves_a_label_the_list_has_and_contac
         )
     )
 
-    assert outcome.added == ["docs"]
+    assert outcome.added == ["docs", "tool"]  # a program comes in too (PARITY: TypeScript skips it)
     assert outcome.existing == ["notes"]
-    assert [s.kind for s in outcome.skipped] == [McpImportSkipKind.STDIO]
+    assert outcome.skipped == []
     kept = await rig.module.servers()
-    assert [(s.label, s.enabled, s.reviewed) for s in kept] == [("Notes", True, True), ("docs", False, False)]
+    assert [(s.label, s.enabled, s.reviewed) for s in kept] == [
+        ("Notes", True, True),
+        ("docs", False, False),
+        ("tool", False, False),
+    ]
     assert next(s for s in kept if s.label == "Notes").url == fake.urls["legacy"]  # the existing one was not replaced
 
     await ask(rig, "Hi")
-    assert {s.label: s.state for s in rig.module.statuses} == {"docs": McpServerState.OFF, "Notes": McpServerState.RUNNING}
+    assert {s.label: s.state for s in rig.module.statuses} == {
+        "docs": McpServerState.OFF,
+        "Notes": McpServerState.RUNNING,
+        "tool": McpServerState.OFF,  # the program was not started
+    }
     assert all(s.path == "/legacy" for s in fake.seen)  # the imported one was never contacted
 
 
@@ -209,3 +234,10 @@ async def test_refuses_without_a_store() -> None:
         await mcp_module(store=False).import_config(CLAUDE_DESKTOP)
     with pytest.raises(McpConfigError):
         await mcp_module(store=MemoryMcpServerStore()).import_config("nope")
+
+
+def test_a_comma_before_a_bracket_inside_a_string_is_kept_and_one_outside_is_dropped() -> None:
+    result = parse_mcp_config('{"mcpServers": {"tool": {"command": "node", "args": ["a,}", "x,]", "q,\\"}",],},},}')
+
+    (tool,) = result.servers
+    assert tool.arguments == ("a,}", "x,]", 'q,"}')

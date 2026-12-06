@@ -7,7 +7,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
@@ -17,6 +17,7 @@ import httpx2
 
 from fadenstack.client.endpoints.host_scope import AddressScope
 from fadenstack.mcp.errors import McpConfigError, McpConfigProblem
+from fadenstack.mcp.program_pin import McpProgramPin
 
 __all__ = [
     "DEFAULT_CALL_TIMEOUT",
@@ -51,8 +52,19 @@ class McpServerRecord:
 
     label: str
     """What the person and the model see it as; unique in the list without regard to case."""
-    url: str
-    """The endpoint: https anywhere; plain http to this computer, or to the local network with `plain_http_in_lan`."""
+    url: str = field(default="", repr=False)
+    """The endpoint: https anywhere; plain http to this computer, or to the local network with `plain_http_in_lan`. Empty for a
+    program."""
+    command: str | None = None
+    """The program a stdio server starts (a file name on the path, or a path); None for an address. .NET: `Command`."""
+    arguments: tuple[str, ...] = field(default=(), repr=False)
+    """The program's arguments, as a list (never one string handed to a shell)."""
+    working_folder: str | None = field(default=None, repr=False)
+    """The folder the program starts in (an absolute path), else this process's."""
+    environment: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
+    """The program's environment variables, set over this process's. Values are secrets: sealed in the store, never logged."""
+    program_pin: McpProgramPin | None = field(default=None, repr=False)
+    """The program as the person added or last confirmed it; checked before every start."""
     headers: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     """Sent with every request. Not in the record's `repr`: a header value is a secret, and a log line or a traceback must never
     print it (.NET: `McpSecretPair.ToString` masks the value)."""
@@ -75,6 +87,20 @@ class McpServerRecord:
     network, never with a header value, and only where the agent and this computer's policy allow it (`check_mcp_plain_http`).
     Off by default; an import never sets it. Set through `McpModule.set_plain_http_in_lan`, which asks for the warning's
     version. TypeScript: `plainHttpInLan`."""
+
+    @property
+    def is_program(self) -> bool:
+        """The entry starts a program (`command` is set). .NET: `McpServerEntry.IsProgram`."""
+        return self.command is not None
+
+    @property
+    def where(self) -> str:
+        """What a Tools view shows of where it is: the program's file name or the address, never arguments, environment or
+        headers. .NET: `McpServerEntry.Where`."""
+        if self.command is None:
+            return self.url
+        name = self.command.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1]
+        return name if name != "" else self.command
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -263,7 +289,7 @@ def call_timeout_of(timeout: timedelta | None, fallback: timedelta = DEFAULT_CAL
 def record_of(
     *,
     label: str,
-    url: str,
+    url: str = "",
     headers: Mapping[str, str] | None = None,
     enabled: bool = False,
     trusted: bool = False,
@@ -272,12 +298,22 @@ def record_of(
     imported_from: str | None = None,
     reviewed: bool = True,
     plain_http_in_lan: bool = False,
+    command: str | None = None,
+    arguments: Sequence[str] = (),
+    working_folder: str | None = None,
+    environment: Mapping[str, str] | None = None,
+    program_pin: McpProgramPin | None = None,
 ) -> McpServerRecord:
     """A record with every field present, from a partial one (what the store and the import hand over). The mappings are
     copied."""
     return McpServerRecord(
         label=label,
         url=url,
+        command=command,
+        arguments=tuple(arguments),
+        working_folder=working_folder,
+        environment=dict(environment or {}),
+        program_pin=program_pin,
         headers=dict(headers or {}),
         enabled=enabled,
         trusted=trusted,

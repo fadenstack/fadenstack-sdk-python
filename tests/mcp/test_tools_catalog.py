@@ -463,10 +463,10 @@ async def test_previews_names_only_says_why_each_other_server_is_not_offered_and
         ImportCandidateInfo(
             label="remote", where="https://remote.example.com/mcp", notes=(ImportNote.HEADERS_LEFT_OUT,), detail="X-Key"
         ),
+        ImportCandidateInfo(label="prog", where="npx", notes=()),  # a program is offered now, as .NET offers it
     )
     assert [(s.name, s.reason) for s in preview.skipped] == [
         ("nas", ImportSkipReason.NETWORK_SERVER),
-        ("prog", ImportSkipReason.PROGRAM),
         ("old", ImportSkipReason.SSE),
         ("none", ImportSkipReason.NOTHING_TO_START),
         ("weird", ImportSkipReason.NOT_VALID),
@@ -483,8 +483,17 @@ async def test_adds_only_the_ticked_ones_switched_off_not_reviewed_not_trusted_t
     rig, catalog, _ = await started(fakes())
     preview = await catalog.read_import(PASTED)
 
-    assert await catalog.import_(preview, ["remote", "files", "prog"]) == 1
+    assert await catalog.import_(preview, ["remote", "files", "prog"]) == 2
     assert await catalog.import_(preview, ["remote"]) == 0  # a preview is used once
+    program = await rig.store.get("prog")
+    assert program is not None
+    assert (program.command, program.arguments, program.enabled, program.reviewed, program.trusted) == (
+        "npx",
+        ("x",),
+        False,
+        False,
+        False,
+    )
     added = await rig.store.get("remote")
     assert added is not None
     assert (added.enabled, added.reviewed, added.trusted, dict(added.tool_classes), added.imported_from) == (

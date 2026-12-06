@@ -507,8 +507,17 @@ async def test_a_file_the_desktop_wrote_loads_unchanged_with_nothing_trusted_and
     store = FileMcpServerStore(tmp_path, Reversing())
 
     assert store.unreadable is False
-    # PARITY: the entry that starts a program is not this SDK's to list or run (.NET lists both)
-    [web] = await store.list()
+    web, notes = await store.list()  # (by label) the entry that starts a program is listed as .NET lists it
+    assert (notes.label, notes.enabled, notes.command, notes.arguments, notes.working_folder) == (
+        "notes-db",
+        True,
+        "node",
+        ("server.js", "--token=abc"),
+        "C:\\work",
+    )
+    assert dict(notes.environment) == {"API_KEY": "s3cret-key-123"}
+    assert (notes.url, notes.call_timeout, notes.imported_from) == ("", timedelta(seconds=90), "Cursor")
+    assert notes.program_pin is None  # kept before pins: pinned at its next successful start
     assert (web.label, web.enabled, web.trusted, dict(web.tool_classes), web.imported_from) == (
         "local-web",
         False,
@@ -651,17 +660,16 @@ def _mixed(tmp_path: Path) -> Path:
 async def test_an_entry_this_sdk_does_not_run_survives_every_kind_of_change(tmp_path: Path) -> None:
     path = _mixed(tmp_path)
     store = FileMcpServerStore(tmp_path, Reversing())
-    assert labels(await store.list()) == ["web"]  # the program is not listed: this SDK does not run it
+    assert labels(await store.list()) == ["notes-db", "web"]  # the program is listed
 
     web = await _need(store, "web")
     await store.save(replace(web, trusted=True))  # change a server
     await store.save(server("another", "https://a.example.com/"))  # add one
     await store.save(server("renamed", "https://r.example.com/"), "another")  # rename it
     await store.remove("renamed")  # remove it
-    assert await store.remove("notes-db") is False  # a program entry is not this SDK's to remove
 
     document = read_file(path)
-    assert document["servers"][0] == RUNNING_PROGRAM  # byte for byte: the command, the pin, the keys no one here knows
+    assert document["servers"][0] == RUNNING_PROGRAM  # byte for byte: the command, the pin, the keys no one knows here
     assert document["futureTopLevel"] == {"x": 1}
     kept = document["servers"][1]
     assert kept["futureKey"] == "kept"
@@ -672,15 +680,18 @@ async def test_an_entry_this_sdk_does_not_run_survives_every_kind_of_change(tmp_
 
 
 async def test_an_entry_this_sdk_does_not_run_keeps_its_label(tmp_path: Path) -> None:
+    """The program entries are listed now, so its label is the person's own: a save under it is an edit (here a program made an
+    address, which rewrites the entry), and a case variant is no label the file holds."""
     _mixed(tmp_path)
     store = FileMcpServerStore(tmp_path, Reversing())
 
-    with pytest.raises(McpStoreError):
-        await store.save(server("notes-db", "https://a.example.com/"))  # taken by the program entry, exactly
     with pytest.raises(McpConfigError):
         await store.save(server("Notes-DB", "https://a.example.com/"))  # a case variant: no label the file holds
 
     assert read_file(tmp_path / FILE)["servers"][0] == RUNNING_PROGRAM
+    await store.save(server("notes-db", "https://a.example.com/"))  # the same label: the edit of that server
+    rewritten = read_file(tmp_path / FILE)["servers"][0]
+    assert (rewritten["label"], rewritten["url"], "command" in rewritten) == ("notes-db", "https://a.example.com/", False)
 
 
 async def test_a_header_that_is_changed_is_written_and_the_rest_of_the_entry_stays(tmp_path: Path) -> None:

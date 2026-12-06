@@ -156,7 +156,7 @@ async def test_an_import_takes_the_free_label_against_every_entry_of_the_file_pr
     outcome = await module.import_config(pasted(Files="http://127.0.0.1:1/mcp", FILES="http://127.0.0.1:2/mcp"))
 
     assert outcome.added == ["files-2", "files-3"]
-    assert [s.label for s in await store.list()] == ["files-2", "files-3"]
+    assert [s.label for s in await store.list()] == ["files", "files-2", "files-3"]  # the program is listed now
     assert read_file(tmp_path / FILE)["servers"][0] == {
         "label": "files",
         "command": "node",
@@ -386,6 +386,7 @@ async def test_cancelling_close_still_closes_the_http_client_and_passes_the_canc
         label="notes", url=httpx2.URL(fake.urls["both"]), headers={}, transport=fake, timeout=timedelta(seconds=10), version="t"
     )
     http = connection._http  # pyright: ignore[reportPrivateUsage]
+    assert http is not None
     runner = connection._runner  # pyright: ignore[reportPrivateUsage]
     assert not http.is_closed
 
@@ -405,6 +406,7 @@ async def test_close_that_is_not_cancelled_closes_everything(fakes: Callable[...
         label="notes", url=httpx2.URL(fake.urls["both"]), headers={}, transport=fake, timeout=timedelta(seconds=10), version="t"
     )
     http = connection._http  # pyright: ignore[reportPrivateUsage]
+    assert http is not None
     runner = connection._runner  # pyright: ignore[reportPrivateUsage]
 
     await connection.close()

@@ -1,5 +1,12 @@
 """Reads a pasted configuration of other apps (Claude Desktop, Cursor, VS Code) into servers that are off and not reviewed.
 TypeScript: `@fadenstack/mcp` `importConfig.ts`. .NET: the desktop's `McpImport`.
+
+PARITY: TypeScript skips a server that starts a program, because a browser cannot start one. This SDK starts programs as .NET
+does, so such a server comes in as .NET's import has it (`McpImporter.Read`): the command trimmed, the arguments and the
+environment as written (a `${input:...}` placeholder emptied, any other kept as written), the working folder only when it is an
+absolute path, and the server off and not reviewed like every imported server. A command that breaks a rule of
+`validator.validate_program` is skipped as `invalid` with the rule. Nothing starts, and nothing is hashed or looked up, until the
+person saves the server (the store pins it) and switches it on.
 """
 
 from __future__ import annotations
@@ -13,7 +20,9 @@ from typing import Any, Final, Literal, cast
 
 from fadenstack.agents.approvals import js_trim
 from fadenstack.mcp.errors import McpConfigError, McpConfigProblem
+from fadenstack.mcp.program_pin import is_path_rooted
 from fadenstack.mcp.servers import LABEL_MAX, McpServerRecord, check_server, is_loopback_url, record_of
+from fadenstack.mcp.validator import McpProblem, validate_program
 
 __all__ = [
     "MAX_IMPORT_CHARS",
@@ -33,7 +42,8 @@ MAX_IMPORT_CHARS: Final = 256 * 1024
 MAX_IMPORT_SERVERS: Final = 100
 
 _PLACEHOLDER: Final = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")
-_TRAILING_COMMA: Final = re.compile(r",(\s*[}\]])")
+_INPUT: Final = re.compile(r"\$\{input:[^}]*\}")
+_ANY_PLACEHOLDER: Final = re.compile(r"\$\{[^}]*\}")
 _BOM: Final = "\ufeff"
 
 
@@ -41,7 +51,7 @@ class McpImportSkipKind(StrEnum):
     """Why a server of a pasted configuration did not come in. TypeScript: the string union of `McpImportSkipped.kind` (same
     values).
 
-    - `stdio`: it starts a program (not possible here yet);
+    - `stdio`: it starts a program (no longer given: a program comes in off, as in .NET; the value stays for a host that maps it);
     - `sse`: it is on the old SSE transport;
     - `plainHttp`: plain http beyond this computer (the person adds it by hand and turns its switch on: an import never does);
     - `invalid`: it breaks a rule or is not usable.
@@ -83,9 +93,9 @@ class McpImportResult:
     shape: McpImportShape
     """Which key it was found under."""
     servers: list[McpServerRecord]
-    """The HTTP servers, every one off and not reviewed."""
+    """The servers that came in (an address or a program), every one off and not reviewed."""
     skipped: list[McpImportSkipped]
-    """The ones that are not HTTP, or not usable."""
+    """The ones that are not usable."""
     notes: list[str]
     """Things the person should know that are not errors (a header left out because its value is a placeholder)."""
     left_out: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
@@ -148,6 +158,16 @@ class SharedListLabels:
         self._taken.add(label.lower())
 
 
+def _drop_trailing_comma(out: list[str]) -> None:
+    """Removes the comma that stands just before a closing bracket (white space and comments between do not count). A string is
+    one entry of `out` starting with a quote, so a comma inside a string is never seen here."""
+    k = len(out) - 1
+    while k >= 0 and out[k].isspace():
+        k -= 1
+    if k >= 0 and out[k] == ",":
+        del out[k]
+
+
 def _strip_jsonc(text: str) -> str:
     """JSON with comments and trailing commas, as VS Code writes it, made plain JSON. Strings are left alone."""
     out: list[str] = []
@@ -168,9 +188,11 @@ def _strip_jsonc(text: str) -> str:
             end = text.find("*/", i + 2)
             i = n if end < 0 else end + 2
         else:
+            if c in "}]":
+                _drop_trailing_comma(out)
             out.append(c)
             i += 1
-    return _TRAILING_COMMA.sub(r"\1", "".join(out))
+    return "".join(out)
 
 
 def _reject_constant(name: str) -> object:
@@ -195,17 +217,75 @@ def _table_of(root: object) -> tuple[McpImportShape, object] | None:
     return None
 
 
+_PROBLEMS: Final = {
+    McpProblem.COMMAND_MISSING: McpConfigProblem.COMMAND_MISSING,
+    McpProblem.COMMAND_INVALID: McpConfigProblem.COMMAND_INVALID,
+    McpProblem.FOLDER_NOT_ABSOLUTE: McpConfigProblem.FOLDER_NOT_ABSOLUTE,
+    McpProblem.NAME_INVALID: McpConfigProblem.NAME_INVALID,
+    McpProblem.VALUE_INVALID: McpConfigProblem.VALUE_INVALID,
+}
+
+
+def _text_of(value: object, flags: dict[str, bool]) -> str:
+    """A value as .NET's reader converts it: a text as it is, anything else as its JSON text; a `${input:...}` placeholder is
+    emptied (the server needs a value), any other `${...}` is kept as written."""
+    text = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    if _INPUT.search(text):
+        flags["needsInput"] = True
+        text = _INPUT.sub("", text)
+    if _ANY_PLACEHOLDER.search(text):
+        flags["placeholders"] = True
+    return text
+
+
+def _program_of(
+    shown: str, entry: dict[str, Any], shape: McpImportShape, notes: list[str]
+) -> tuple[McpServerRecord | None, str | None, McpConfigProblem | None]:
+    """A server that starts a program, as .NET's reader makes it: `(record, None, None)`, or `(None, reason, problem)` when
+    it breaks a rule. Always off and not reviewed."""
+    command = entry.get("command")
+    if not isinstance(command, str) or command.strip() == "":
+        return None, "It has no command.", McpConfigProblem.COMMAND_MISSING
+    flags: dict[str, bool] = {}
+    raw_args = entry.get("args")
+    raw_env = entry.get("env")
+    cwd = entry.get("cwd")
+    record = record_of(
+        label=shown,
+        command=command.strip(),
+        arguments=[_text_of(a, flags) for a in cast("list[object]", raw_args)] if isinstance(raw_args, list) else [],
+        working_folder=_text_of(cwd, flags) if isinstance(cwd, str) and cwd.strip() != "" and is_path_rooted(cwd) else None,
+        environment={n: _text_of(v, flags) for n, v in cast("dict[str, object]", raw_env).items()}
+        if isinstance(raw_env, dict)
+        else {},
+        enabled=False,
+        trusted=False,
+        reviewed=False,
+        imported_from="servers" if shape == McpImportShape.MCP_DOT_SERVERS else str(shape),
+    )
+    check = validate_program(record)
+    if not check.is_valid:
+        return None, f"Its {check.field or 'entry'} is not valid.", _PROBLEMS.get(check.problem)
+    if flags.get("needsInput"):
+        notes.append(
+            f"{shown[:LABEL_MAX]}: it asks for a value when it starts (a '${{input:...}}' placeholder); fill it in by hand."
+        )
+    if flags.get("placeholders"):
+        notes.append(f"{shown[:LABEL_MAX]}: it uses placeholders that this app does not expand; they are kept as written.")
+    return record, None, None
+
+
 def parse_mcp_config(  # noqa: PLR0915 - one pass, as the TypeScript reader is
     text: str, *, labels: SharedListLabels | None = None
 ) -> McpImportResult:
-    """Reads a pasted configuration: `{ "mcpServers": { "name": { "url": ..., "headers": {...} } } }` (Claude Desktop, Cursor and
-    others), VS Code's `{ "servers": { "name": { "type": "http", "url": ... } } }` (and `mcp.servers` of its settings). HTTP
-    servers come in; a server that starts a program (`command`, or `type: stdio`) is listed as not possible here, one on the
-    old SSE transport as not supported. Every server that comes in is off and not reviewed: the person switches each on, and a
-    server never starts because it was pasted. Raises `McpConfigError` for text that is not a configuration. Nothing is sent
-    anywhere and no header value is put in a message. `labels`: for the list the .NET apps share, the labels the servers get
-    (`SharedListLabels`); without it a label is the name as it is. .NET: the desktop's `McpImport`, which also reads the other
-    apps' files from disk. TypeScript: `parseMcpConfig`."""
+    """Reads a pasted configuration: `{ "mcpServers": { "name": { "url": ..., "headers": {...} } } }` (Claude Desktop, Cursor
+    and others), VS Code's `{ "servers": { "name": { "type": "http", "url": ... } } }` (and `mcp.servers` of its settings).
+    HTTP servers come in, and so do servers that start a program (`command`, or `type: stdio`; see the module docstring); one
+    on the old SSE transport is listed as not supported. Every server that comes in is off and not reviewed: the person
+    switches each on, and a server never starts because it was pasted. Raises `McpConfigError` for text that is not a
+    configuration. Nothing is sent anywhere and no header value is put in a message. `labels`: for the list the .NET apps
+    share, the labels the servers get (`SharedListLabels`); without it a label is the name as it is. .NET: the desktop's
+    `McpImport`, which also reads the other apps' files from disk. TypeScript: `parseMcpConfig`."""
     if js_trim(text) == "":
         raise McpConfigError("There is nothing to import.", McpConfigProblem.IMPORT_EMPTY)
     if len(text) > MAX_IMPORT_CHARS:
@@ -246,9 +326,19 @@ def parse_mcp_config(  # noqa: PLR0915 - one pass, as the TypeScript reader is
         raw_type = entry.get("type")
         kind_text = raw_type.lower() if isinstance(raw_type, str) else None
         if kind_text == "stdio" or (kind_text is None and isinstance(entry.get("command"), str)):
-            # PARITY: TypeScript says "which a browser cannot do" (a browser word, PORTING.md section 6); this SDK starts no
-            # program, so it says that.
-            skip(McpImportSkipKind.STDIO, "It starts a program on this computer, which this SDK does not do.")
+            # PARITY: TypeScript skips a program ("which a browser cannot do"); this SDK starts programs, so one comes in off.
+            program_shown = labels.free(label) if labels is not None else label
+            if labels is None and label.lower() in seen:
+                skip(McpImportSkipKind.INVALID, "Another entry has the same label.")
+                continue
+            made, reason, problem = _program_of(program_shown, entry, shape, notes)
+            if made is None:
+                skip(McpImportSkipKind.INVALID, cast("str", reason), problem)
+                continue
+            seen.add(program_shown.lower())
+            if labels is not None:
+                labels.keep(program_shown)
+            servers.append(made)
             continue
         if kind_text == "sse":
             skip(McpImportSkipKind.SSE, "It uses the old SSE transport, which this app does not support.")
