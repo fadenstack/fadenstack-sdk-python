@@ -2,7 +2,7 @@
 
 This page lists the features of the three SDKs side by side: one row per feature, with the name in the TypeScript SDK, in the .NET SDK and in the Python SDK. All three talk to the server on the same wire, and keep the same transcript format and the same event names, ids and fields in their logs. A Python app and a .NET app of one operating-system user also share the files the .NET SDK keeps (the sign-in, the sessions, the MCP servers, the skills), so an application behaves the same in each.
 
-The table is for Python SDK 0.3.2rc2, against Fadenstack server 0.7.1 and 0.7.2. The last column says what the Python SDK has:
+The table is for Python SDK 0.3.2, against Fadenstack server 0.7.1 and 0.7.2. The last column says what the Python SDK has:
 - **yes:** the feature is there, and works as the other SDKs' does. The name follows if it is not the obvious one.
 - **differs:** the feature is there and works another way. The text says how.
 - **not yet:** the other SDKs have it, and the Python SDK is without it for now.
@@ -218,7 +218,7 @@ Python names are snake_case and use no `Async` suffix. Most options are keyword-
 | Model-call hooks see content | `useHookContent()` | `UseHookContent()` | yes: `use_hook_content()`, only while content logging is on |
 | OpenTelemetry | Later | `UseOpenTelemetry(...)`, opt-in | not yet |
 | Microsoft Agent Framework | None | `FadenstackAgent : AIAgent`, `ContextProviderAdapter` | yes: `as_maf_agent`, `ContextProviderAdapter` in `fadenstack.maf` |
-| The injection suite | `packages/agents/test/injection` | `Category=Injection` | not yet ([Testing without a server](testing.md)) |
+| The injection suite | `packages/agents/test/injection` | `Category=Injection` | yes: `tests/agents/injection`, the same corpus; no image check, as there is no chat panel ([Testing without a server](testing.md#the-injection-suite)) |
 
 ## Tests and samples
 

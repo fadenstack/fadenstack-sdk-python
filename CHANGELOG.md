@@ -4,6 +4,43 @@ All notable changes to the Fadenstack Python SDK (the `fadenstack-sdk` package).
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/):
 before 1.0, a minor version may break the API, and this file says where it does.
 
+## [0.3.2] - 2026-12-07
+
+The first release of the Python SDK, at the version of the TypeScript and .NET SDKs 0.3.2. It is 0.3.2rc2 with changes to
+the documentation and more tests: no API, data field or default changes. Install it with `pip install fadenstack-sdk`.
+
+### Security fixes
+
+None.
+
+### New
+
+- The injection suite, in the SDK's own tests (`tests/agents/injection`): the corpus of attacks the TypeScript and .NET SDKs
+  use, run through an MCP server's result, a web search result and a fenced document. It checks that the content stays
+  fenced and that a call it asks for meets the same rules as any other call. It found nothing to fix. See
+  [docs/testing.md](docs/testing.md#the-injection-suite).
+
+The modules are listed under 0.3.2rc2 below.
+
+### Fixed
+
+None in the package. The documentation now says that the three SDKs agree under `on_missing: refuse`: content is refused,
+before anything is inserted, when every marker of a layer it needs fails to prepare. The Python SDK did so from 0.3.2rc2; the
+TypeScript and .NET SDKs do from 0.3.2. A test now checks that content is placed when another marker of the layer prepared it.
+
+### Known limitations
+
+- There is no UI package. The chat panel, the connection wizard, the Tools page, the skill editor and the settings controls of
+  the other SDKs are not in it: an app draws its own over the same calls. [docs/parity.md](docs/parity.md) lists every feature
+  the Python SDK does not have yet.
+- No option to trust one more certificate authority (the .NET SDK's `TrustedCaCertificate`). The SDK trusts the operating
+  system's certificates; for a server whose authority is not installed there, pass an `httpx2` transport that trusts it
+  (`transport=`), as `samples/livecheck_phases.py` does with `--ca`.
+- The key store on macOS (the login keychain) is not yet tested on a Mac.
+
+Report a vulnerability to security@fadenstack.com, never in a public issue. Help: <https://fadenstack.com/support/> (German:
+<https://fadenstack.com/de/support/>).
+
 ## [0.3.2rc2] - 2026-12-06
 
 The first published version of the Python SDK: a pre-release, built against Fadenstack server 0.7.1 and 0.7.2. Install it by

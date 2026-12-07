@@ -1,8 +1,7 @@
 # Fadenstack SDK for Python
 
-**Pre-release.** This is the Python SDK for [Fadenstack](https://fadenstack.com). Version 0.3.2rc2 is on PyPI as a
-pre-release: `pip install fadenstack-sdk==0.3.2rc2` (or `uv add fadenstack-sdk==0.3.2rc2`). Names and behaviour may still
-change before 0.3.2.
+This is the Python SDK for [Fadenstack](https://fadenstack.com), on PyPI as `fadenstack-sdk`: `pip install fadenstack-sdk`
+(or `uv add fadenstack-sdk`).
 
 It follows the feature set and the names of the
 [Fadenstack TypeScript SDK](https://github.com/fadenstack/fadenstack-sdk-typescript), and, where a desktop differs
@@ -20,7 +19,7 @@ from a browser, the behaviour of the [Fadenstack .NET SDK](https://github.com/fa
 - `fadenstack.testing`: a fake server and a fake endpoint for tests.
 
 [docs/index.md](docs/index.md) is where the documentation starts, and [samples/README.md](samples/README.md) has the samples. Add
-the extras you need when you install, for example `pip install "fadenstack-sdk[mcp]==0.3.2rc2"`. The samples, and work on the SDK
+the extras you need when you install, for example `pip install "fadenstack-sdk[mcp]"`. The samples, and work on the SDK
 itself, need a checkout of this repository (see below).
 
 ## Contributing
