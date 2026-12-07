@@ -218,7 +218,7 @@ What it does:
 - **It caps what a port answers.** The answer of one probe is cut off at 1 MiB, and a port that sends more is treated as no MCP server.
 - **It never starts a program,** and never writes a secret's value into a finding's text or the log. Findings carry the names. The values travel only inside `McpFinding.entry`, whose `repr` prints none of them.
 
-The scan keeps to time limits (`McpScanTimings`: 300 ms to connect, 2 seconds for one handshake, 30 seconds in all; a scan that runs out returns what it found, with `cut_short`). Cancelling the task that awaits `scan` is the person's Cancel. A finding is `NEW`, `ALREADY_ADDED`, `NETWORK_LATER`, `NEEDS_VALUE` or `NOT_UNDERSTOOD`.
+The scan keeps to time limits (`McpScanTimings`: 300 ms to connect, 2 seconds for one handshake, 30 seconds in all; a scan that runs out returns what it found, with `cut_short`). Cancelling the task that awaits `scan` is the person's Cancel. A finding is `NEW`, `ALREADY_ADDED`, `NETWORK_LATER`, `NEEDS_VALUE` or `NOT_UNDERSTOOD`. <!-- scrub: ok -->
 
 ## The Tools view
 
