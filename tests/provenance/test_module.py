@@ -23,6 +23,7 @@ from fadenstack.client import (
     EditKind,
     FadenstackError,
     JsonSchema,
+    MarkLayer,
     ProvenancePolicy,
     ReasonCode,
     ToolClass,
@@ -35,12 +36,15 @@ from fadenstack.provenance import (
     EditDecision,
     HtmlAttributeMarker,
     MarkableContent,
+    MarkOutcome,
     MemoryBackend,
     ObservedPlacement,
+    PlacedContent,
     Placement,
     PlaceRequest,
     ProvenanceEntryTypes,
     ProvenanceReader,
+    ProvenanceRecord,
     SinkInfo,
     mark_strings_for,
     provenance_of,
@@ -905,6 +909,41 @@ async def test_without_refuse_a_marker_that_failed_to_prepare_is_placed_and_repo
     await r.session.send("Write it.")
     assert editor.html == LONG
     assert {"layer": "metadata", "method": "html-attribute", "reason": None} in _missing(seen[0])
+
+
+class _SecondMark:
+    """A second metadata marker for HTML, whose mark is made."""
+
+    name = "second-mark"
+    layer = MarkLayer.METADATA
+
+    def supports(self, sink: SinkInfo, media_type: str) -> bool:
+        return media_type == "text/html"
+
+    def prepare(self, content: MarkableContent, record: ProvenanceRecord) -> MarkableContent:
+        return dataclasses.replace(content, content=f'<div data-second-mark="{record.id}">{content.content!s}</div>')
+
+    def attach(self, placed: PlacedContent, record: ProvenanceRecord) -> MarkOutcome:
+        return MarkOutcome(applied=True, method=self.name, verified=False)
+
+
+async def test_with_refuse_a_layer_is_placed_when_another_of_its_markers_prepared_the_content() -> None:
+    editor = Editor()
+    seen: list[Placement[str]] = []
+    r = await run(
+        [_fill_field(editor, None, seen)],
+        "fill_field",
+        {"text": LONG},
+        policy=ProvenancePolicy(on_missing=OnMissing.REFUSE),
+        provenance=_WATERMARKED,
+        module={"markers": [_UnpreparableHtml(), _SecondMark()]},
+    )
+    await r.session.send("Write it.")
+    assert LONG in editor.html
+    assert "data-second-mark" in editor.html
+    assert r.entries(ProvenanceEntryTypes.REFUSED) == []
+    assert _missing(seen[0]) == []
+    assert _dump(r.gateway.placements[0].report).get("written") is None
 
 
 async def test_a_cancel_inside_the_insert_is_reported_as_not_written_and_goes_on() -> None:

@@ -162,8 +162,8 @@ needs cannot be had. There are three places where it checks:
 - **After signing failed**, for content that needs metadata or a label: without a signed record no marker can write one.
 - **After the markers prepared the content** (`_unprepared_layers` in `fadenstack/provenance/pipeline.py`): when a layer
   the content needs has markers and every one of them raised in `prepare`, the content is refused and your insert is not
-  called. The TypeScript and the .NET SDK insert the content in this case and report the layer as missing afterwards, so
-  with `refuse` they place it unmarked. The record was signed by then, so the refusal is reported to the server as a
+  called. The TypeScript and the .NET SDK do the same from 0.3.2 (0.3.1 inserted the content and reported the layer as
+  missing, so with `refuse` it placed it unmarked). The record was signed by then, so the refusal is reported to the server as a
   placement that was not written (`written: false`, `failure` `ProvenanceRefusedError`, every marker's layer not applied
   with the detail `not placed: refused`), as for an insert that failed, and the transcript gets a `provenance.placed`
   entry as well as the `provenance.refused` one.
@@ -510,9 +510,10 @@ and its reason, `mark-split-vectors.json` for marks split by a later write and a
 from them, `office-shape-vectors.json` for PowerPoint's shape tags. The Python SDK has no `markdown-html.json` file,
 because it has no Markdown serializer.
 
-One step differs. With `on_missing: refuse`, the Python pipeline refuses before anything is inserted when a required
-marker cannot be prepared, and reports the placement as not written ([When the policy refuses](#when-the-policy-refuses)); the TypeScript and the .NET pipeline
-insert the content first and report the layer as missing.
+The three SDKs also agree when a required layer cannot be prepared. With `on_missing: refuse`, each refuses before
+anything is inserted when every marker of a layer the content needs raised in `prepare`, and reports the placement as not
+written ([When the policy refuses](#when-the-policy-refuses)); the TypeScript and the .NET SDK from 0.3.2, where .NET
+names the failure `ProvenanceRefusedException`.
 
 | Step | What happens |
 |---|---|

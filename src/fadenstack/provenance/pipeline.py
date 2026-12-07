@@ -422,11 +422,10 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
                 marked = await settle(prepare(marked, record))
             except Exception as error:
                 failures[index] = _error_name(error)
-        # PARITY: TypeScript and .NET insert the content anyway and report the mark as missing afterwards, so with
-        # `on_missing: refuse` content a required layer failed to prepare for is placed unmarked. Here it is refused, before
-        # anything reaches the host (the same refusal and text as for a layer known to be impossible). The record is signed by
-        # now, so the refusal is reported as a placement with nothing applied, as a failed insert is: the server never holds a
-        # signed record without its outcome.
+        # With `on_missing: refuse`, content a required layer failed to prepare for is refused before anything reaches the
+        # host (the same refusal and text as for a layer known to be impossible). The record is signed by now, so the refusal
+        # is reported as a placement with nothing applied, as a failed insert is: the server never holds a signed record
+        # without its outcome. TypeScript and .NET do the same from 0.3.2 (.NET's failure: `ProvenanceRefusedException`).
         if policy.on_missing == OnMissing.REFUSE:
             lost = _unprepared_layers(markers, failures, needs)
             if lost:
