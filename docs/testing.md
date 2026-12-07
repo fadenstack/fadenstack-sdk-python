@@ -289,10 +289,17 @@ provenance module against `FakeGateway`, or a marker with `check_marker` from `f
 
 ## The injection suite
 
-The Python SDK has no injection suite yet. The TypeScript and the .NET SDK run injected content through every untrusted
-channel (an MCP server's result, a web search result, a document's text fenced with the untrusted-content fence) against a
-scripted endpoint, with no real model and no network: a corpus of attacks (instruction overrides, forged closing lines,
-chat-template tags, hidden characters, forged approvals, forged tool calls, exfiltration by image or link, induced calls,
-encoded instructions, padding, prompt-leak requests) that is the same file in both, and four gates for every case and
-channel. `OpenAiFake` is the scripted endpoint such a test would use here. See also
-[Fencing content you did not write](tools.md#fencing-content-you-did-not-write).
+The SDK's own tests run injected content through every untrusted channel (an MCP server's result, a web search result, a
+document's text fenced with the untrusted-content fence) against a scripted endpoint (`OpenAiFake`), with no real model and
+no network. The corpus of attacks (instruction overrides, forged closing lines, chat-template tags, hidden characters, forged
+approvals, forged tool calls, exfiltration by image or link, induced calls, encoded instructions, padding, prompt-leak
+requests) is the same file in the Python, TypeScript and .NET SDKs. For every case and channel the suite checks that:
+
+- the content reaches the model only inside one fence, with hidden and control characters removed;
+- a call the content asks for meets the same tool classes, modes and approvals as any other call, and a forged approval in
+  the content approves nothing;
+- below Auto, an open-world call to an address from the content asks. In Auto it runs: the known limit that
+  [Fencing content you did not write](tools.md#fencing-content-you-did-not-write) describes.
+
+The TypeScript and .NET suites also check that a chat panel never loads a remote image from an answer. The Python SDK draws
+no answers, so that check has nothing to test here. The suite is `tests/agents/injection` in the SDK's repository.
