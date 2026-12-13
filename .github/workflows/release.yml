@@ -57,6 +57,7 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: false # a release builds from nothing a cache could have changed
+          version: "0.13.15" # `uv audit` is still experimental: a fixed version keeps what the step below does
 
       # `release` is true for a tag pushed by hand or by git, never for a run started by hand: only that one publishes.
       - name: The version (a tag names it)
@@ -77,6 +78,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
 
+      # The supply chain's scan does not see the dependencies. This step checks them in uv.lock, with every extra, for every
+      # platform and without the dev group. It stops the release on any known flaw, whatever its severity.
+      - name: No known flaw in the shipped dependencies
+        run: uv audit --preview-features audit-command --locked --no-dev
       - run: uv sync --all-extras --locked
       - run: uv run --no-sync ruff check src tests tools samples
       - run: uv run --no-sync ruff format --check src tests tools samples
