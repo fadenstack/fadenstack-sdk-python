@@ -5,10 +5,11 @@ The workflow `.github/workflows/release.yml` does what is described here.
 A tag publishes a release. The workflow checks that the tag names the package's version (`src/fadenstack/_version.py`), runs
 the lint, the format check, the type check and the tests, and builds the wheel and the source distribution once with uv
 (`uv build`). It then makes a GitHub release for the tag with those two files, and core's shared release workflow adds an SBOM
-for each file (CycloneDX, BSI TR-03183-2), the OSV scan with OpenVEX and CSAF, the OpenSSF Scorecard, keyless cosign signatures
+for each file (CycloneDX), the OSV scan with OpenVEX and CSAF, the OpenSSF Scorecard, keyless cosign signatures
 and GitHub's attestations to it. Only then does it publish the same two files to PyPI with Trusted Publishing, which also
 uploads their PEP 740 attestations: no PyPI token is stored anywhere. A high-severity finding without a statement in the
-repository's OpenVEX file (`.vex/openvex.json`) stops the release before anything is published. The publish job uses the GitHub
+repository's OpenVEX file (`.vex/openvex.json`) stops the release before anything is published. The SBOMs do not list
+the packages this one depends on, so the scan does not cover them. The publish job uses the GitHub
 environment `pypi`, so it waits for the maintainers' explicit go.
 
 Started by hand (**Run workflow**), the workflow is a dry run: the checks, the build, and the supply chain's SBOM, scan and

@@ -8,8 +8,8 @@ name: Release
 #   build           checks the tag, then lint, type check and tests, then `uv build` once (`dist/`: the wheel and the source
 #                   distribution, the run's artifact `dist`).
 #   github-release  a GitHub release for the tag, holding those two files.
-#   supply-chain    core's shared release workflow (fadenstack/fadenstack, pinned by commit): an SBOM per file to BSI
-#                   TR-03183-2, the OSV scan with OpenVEX and CSAF (.vex/openvex.json holds this repository's statements,
+#   supply-chain    core's shared release workflow (fadenstack/fadenstack, pinned by commit): an SBOM per file, without
+#                   its dependencies, the OSV scan with OpenVEX and CSAF (.vex/openvex.json holds this repository's statements,
 #                   when there is one), the OpenSSF Scorecard, keyless cosign signatures and GitHub's attestations, all added to
 #                   the release. The workflow takes a wheel (it unpacks it for the SBOM) and a source distribution (it reads
 #                   the file as it is): its file selection is the two patterns below.
@@ -130,7 +130,7 @@ jobs:
           if [[ "$VERSION" =~ (a|b|rc)[0-9]+$ ]]; then prerelease=(--prerelease); fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${prerelease[@]}" \
             --title "Fadenstack Python SDK $VERSION" \
-            --notes "The wheel and the source distribution of this release, the same files PyPI serves. What changed is in CHANGELOG.md. The supply-chain job adds an SBOM per file (CycloneDX, BSI TR-03183-2), the vulnerability report (OpenVEX, CSAF), cosign signatures and the build provenance; PyPI has its own attestation for each file it got from this workflow." \
+            --notes "The wheel and the source distribution of this release, the same files PyPI serves. What changed is in CHANGELOG.md. The supply-chain job adds an SBOM per file (CycloneDX), the vulnerability report (OpenVEX, CSAF), cosign signatures and the build provenance; PyPI has its own attestation for each file it got from this workflow. The SBOMs do not list the packages this one depends on. Those are in the package's metadata." \
             "${files[@]}"
 
   supply-chain:
