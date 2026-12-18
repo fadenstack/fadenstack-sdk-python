@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Final, TypeAlias, cast
 
 from fadenstack.agents.transcript import EntryTypes, TranscriptEntry, TurnStatus
+from fadenstack.agents.untrusted_content import clean_untrusted
 from fadenstack.client.chat.types import (
     AssistantMessage,
     ChatMessage,
@@ -55,6 +56,7 @@ __all__ = [
     "inclusion",
     "instructions_tokens",
     "is_blank",
+    "kept_for_cut",
     "marks_sentence",
     "part_marks",
     "preview",
@@ -347,7 +349,8 @@ def preview(text: str, tool: str | None, call_id: str) -> str:
     """An older result's preview: its tool, its size, its first characters (contained as an attachment's), and how to read it
     back. For a JSON result, the first characters of its longest text, by its field's name (the Nextcloud kit, 21 Nov: a
     file's preview showed only the wrapper, the id, name and grant, and none of the document). .NET: `Preview`."""
-    shown, field = _preview_source(text)
+    fence = _own_fence(text)
+    shown, field = _fenced_source(fence) if fence is not None else _preview_source(text)
     # PARITY: TypeScript cuts at 800 UTF-16 units and drops a half of a pair left at the cut; this cuts at 800 code points, so
     # an emoji at the edge stays here and goes there.
     first = shown[:PREVIEW_LENGTH]
@@ -361,12 +364,91 @@ def preview(text: str, tool: str | None, call_id: str) -> str:
     else:
         begins = f'It is JSON; its "{field}" text begins'
     name = "a tool" if tool is None or is_blank(tool) else tool
+    quoted = (
+        f"<<{fence.kind} {fence.tag}>> {fence.header}{first}{'' if first.endswith(chr(10)) else chr(10)}"
+        f"<<end {fence.kind} {fence.tag}>>"
+        if fence is not None
+        else first
+    )
     return (
-        f'[Earlier result, not repeated here: {name}, {n} characters. {begins}: "{_contained(first)}"'
+        f'[Earlier result, not repeated here: {name}, {n} characters. {begins}: "{_contained(quoted)}"'
         + preview_tail(call_id)
         + marks_sentence(shown)
         + PREVIEW_END
     )
+
+
+_FENCE_OPEN: Final = re.compile(r"<<([a-z0-9-]{1,64}) ([^\s<>]{1,64})>> ")
+"""An SDK fence's opening line (`fence_text`): `<<kind TAG>> `, then its header. .NET: `ContextBuilder.FenceOpen`."""
+
+_FENCE_LINE: Final = re.compile(r"<<(?:end )?[a-z0-9-]{1,64} [^\s<>]{1,64}>>")
+"""An SDK fence's opening or closing line from its start, without the space after it. .NET: `ContextBuilder.FenceLine`."""
+
+
+@dataclass(frozen=True, slots=True)
+class _OwnFence:
+    """The SDK fence a result starts with (`fence_text`: MCP results, web search, `fence_untrusted`)."""
+
+    kind: str
+    tag: str
+    header: str
+    """The header line after the tag, with its line break: the SDK's own words."""
+    body: str
+    """What the fence holds, already cleaned by `fence_text`; the tag is not in it."""
+
+
+def _own_fence(text: str) -> _OwnFence | None:
+    """The SDK fence that `text` starts with, or None: none, or no closing line with its kind and tag after the header. .NET:
+    `ContextBuilder.OwnFence`."""
+    opening = _FENCE_OPEN.match(text)
+    if opening is None:
+        return None
+    kind, tag = opening.group(1), opening.group(2)
+    start = opening.end()
+    close = text.find(f"<<end {kind} {tag}>>", start)
+    line = text.find("\n", start)
+    if close < 0 or line < 0 or line >= close:
+        return None
+    body = text[line + 1 : close]
+    if body.endswith("\n"):
+        body = body[:-1]  # the line break fence_text puts before the closing line
+    return _OwnFence(kind=kind, tag=tag, header=text[start : line + 1], body=body)
+
+
+def _fenced_source(fence: _OwnFence) -> tuple[str, str | None]:
+    """What a fenced result's preview shows: as `_preview_source`, of the body. A JSON text is decoded, so it is cleaned as
+    `fence_text` cleans, and where it holds the tag (an escape can spell it) the body itself is shown. The Nextcloud kit, 13
+    Dec: a fenced result's preview was the header and the start of the wrapper, and its fence stayed open. .NET:
+    `ContextBuilder.FencedSource`."""
+    shown, field = _preview_source(fence.body)
+    if field is None:
+        return shown, field
+    cleaned = clean_untrusted(shown)
+    return (fence.body, None) if fence.tag in cleaned else (cleaned, field)
+
+
+def kept_for_cut(text: str, at: int) -> tuple[str, int]:
+    """The first `at` characters of a tool result for a cut, with the closing line of every SDK fence the cut leaves open,
+    innermost first, so the cut note after them stands outside every fence (the Nextcloud kit, 13 Dec: the cut dropped
+    `<<end kind TAG>>`, and the note stood inside the fence). A cut inside a fence line goes back to the line's start. A fence
+    counts as open when its closing line comes after the cut. `at` is where the text goes on. TypeScript: `keptForCut`. .NET:
+    `ContextBuilder.KeptForCut`."""
+    p = text.rfind("<<", 0, at + 1) if at > 0 else -1
+    if p >= 0:
+        line = _FENCE_LINE.match(text[p : p + 140])
+        if line is not None and p + line.end() > at:
+            at = p
+    open_lines: list[str] = []
+    for m in _FENCE_OPEN.finditer(text):
+        if m.start() >= at:
+            break
+        close = f"<<end {m.group(1)} {m.group(2)}>>"
+        if text.find(close, m.end()) >= at:
+            open_lines.append(close)
+    kept = text[:at]
+    if open_lines:
+        kept += ("" if kept.endswith("\n") or not kept else "\n") + "\n".join(reversed(open_lines))
+    return kept, at
 
 
 _PREVIEW_JSON_TEXT: Final = 200
@@ -503,9 +585,9 @@ def marks_sentence(text: str) -> str:
 def cut_result_read_back(text: str, limit: int, call_id: str) -> str:
     """A tool result's text cut to `limit` tokens, with the footer that says where and how to read on with read_result (part
     B). The places in the footer are in code points. TypeScript: `cutResultReadBack`. .NET: `CutResultReadBack`."""
-    at = _cut_point(text, limit)
+    kept, at = kept_for_cut(text, _cut_point(text, limit))
     return (
-        f'{text[:at]}\n\n[Cut at {at:,} of {len(text):,} characters. To read on, call read_result with id "{call_id}" '
+        f'{kept}\n\n[Cut at {at:,} of {len(text):,} characters. To read on, call read_result with id "{call_id}" '
         f"and offset {at}; to go to a page, a heading or a term, use find, not a guessed offset.{marks_sentence(text)}]"
     )
 
@@ -552,10 +634,10 @@ def dropped_marker(turns: int) -> str:
 def cut_result(text: str, limit: int, tool: str | None) -> str:
     """A tool result's text cut to `limit` tokens, with the footer that says where and how to read on. The places in the
     footer are in code points. TypeScript: `cutResult`. .NET: `CutResult`."""
-    at = _cut_point(text, limit)
+    kept, at = kept_for_cut(text, _cut_point(text, limit))
     name = "the tool that gave it" if tool is None or is_blank(tool) else tool
     return (
-        f"{text[:at]}\n\n[Cut at {at:,} of {len(text):,} characters. For the part you need, call {name} again with a narrower "
+        f"{kept}\n\n[Cut at {at:,} of {len(text):,} characters. For the part you need, call {name} again with a narrower "
         "range, or search in the source; do not answer details of the rest from memory.]"
     )
 
