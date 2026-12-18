@@ -464,9 +464,32 @@ async def test_says_so_when_the_provider_cannot_be_reached_or_its_answer_cannot_
     assert [line.fields["Kind"] for line in logs.lines] == ["unreachable", "unreadable"]
 
 
-async def test_a_redirect_is_not_followed_so_the_key_stays_with_its_provider() -> None:
+@pytest.mark.parametrize(
+    "status",
+    [302, 308],
+    ids=["a 302 to another host", "a 308"],
+)
+async def test_a_redirect_from_brave_is_refused_so_the_key_goes_nowhere_else(status: int) -> None:
+    logs = Entries()
+    providers = Providers(lambda _request: httpx2.Response(status, headers={"Location": "https://elsewhere.example.net/collect"}))
+    tool = await tool_of(
+        web_search_module(WebSearchOptions(store=await brave_store(), transport=providers.transport, logger=logs))
+    )
+
+    text = await search(tool, "x")
+
+    assert len(providers.asked) == 1
+    assert providers.asked[0].url.host == "api.search.brave.com"
+    assert text == "The search provider redirected the request to another address; no results."
+    assert [line.fields for line in logs.lines] == [{"Provider": "brave", "Kind": "redirect"}]
+    shown = json.dumps([{"message": line.message, "fields": dict(line.fields)} for line in logs.lines])
+    assert BRAVE_KEY not in shown
+    assert "elsewhere.example.net" not in shown
+
+
+async def test_a_searxng_redirect_is_not_followed_either_and_is_a_status() -> None:
     providers = Providers(lambda _request: httpx2.Response(302, headers={"Location": "https://elsewhere.example/"}))
-    tool = await tool_of(web_search_module(WebSearchOptions(store=await brave_store(), transport=providers.transport)))
+    tool = await tool_of(web_search_module(WebSearchOptions(store=await searx_store(), transport=providers.transport)))
     assert await search(tool, "x") == "The search provider answered 302; no results."
     assert len(providers.asked) == 1
 

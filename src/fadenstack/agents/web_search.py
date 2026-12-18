@@ -14,9 +14,10 @@ PARITY: `WebSearchModule.name` is `"web_search"` as in TypeScript; .NET's module
 `required_client_modules` can name it in TypeScript and Python only.
 
 PARITY: the search request does not follow a redirect: the Brave key travels in a header that must never reach another origin,
-and a redirect would send it there. TypeScript's `fetch` and .NET's `HttpClient` follow redirects by default; here an answer 3xx
-is "The search provider answered 3xx; no results." A SearXNG instance that redirects (for example to another address) has to be
-given at its final address.
+and a redirect would send it there. A Brave answer 3xx ends the search with "The search provider redirected the request to
+another address; no results." and the log kind `redirect`, as in TypeScript (which refuses it with `redirect: "manual"`). OWASP
+ASVS 5.0 V12. A SearXNG request carries no key: TypeScript's `fetch` follows its redirect, here an answer 3xx is "The search
+provider answered 3xx; no results.", so a SearXNG instance that redirects has to be given at its final address.
 
 PARITY: a SearXNG address is written as the WHATWG `URL.href` says it in TypeScript (scheme and host in lower case, the default
 port left out, `/` for an empty path); percent-encoding in the path or query is kept as given, where `URL` re-encodes some
@@ -552,6 +553,12 @@ class WebSearchModule:
                 httpx2.AsyncClient(transport=self._options.transport, follow_redirects=False, timeout=None) as http,
             ):
                 response = await http.get(url, headers=headers)
+                # Brave's key goes to Brave only: a redirect is refused, never followed, since the key header would go on to
+                # wherever it points, another host too. OWASP ASVS 5.0 V12, as the client's `redirect_error`. A SearXNG request
+                # carries no key. The Location is never logged.
+                if provider == "brave" and 300 <= response.status_code <= 399:
+                    write_log(logger, AgentLog.WEB_SEARCH_FAILED, {"Provider": provider, "Kind": "redirect"})
+                    return "The search provider redirected the request to another address; no results."
                 if not response.is_success:
                     write_log(
                         logger, AgentLog.WEB_SEARCH_FAILED, {"Provider": provider, "Kind": f"status_{response.status_code}"}
