@@ -49,7 +49,7 @@ for the server's profile:
 | `name`, `description` | The agent's name (the slug when there is none) and a description. |
 | `version.instructions` | The agent's own instructions. The person's own instructions, if any, come after them. |
 | `version.host_tool_contract` | The host tools the agent may offer, each with its class (`risk`). A tool with no `risk`, or an unknown one, is unclassified and asks every time. |
-| `version.local_mcp_mode`, `version.local_skills_mode` | `allow` or `disable`. Anything else is `disable`. |
+| `version.local_mcp_mode`, `version.local_skills_mode` | `allow` or `disable`. Anything else is `disable`. They apply only with a server. Without a server, `LocalProfileOptions.local_mcp` (off by default) and `local_skills` (on by default) decide. |
 | `version.ui` | The greeting, suggestions and the rest of the interface settings. |
 
 `model_alias` is ignored. Every other field is kept, so a definition from a newer app reads and writes back whole.

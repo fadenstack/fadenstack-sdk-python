@@ -74,10 +74,18 @@ For all of them the policy holds a function off, never on: `allowed` or no key d
   that forbids, which would let that user switch the person's own AI off. `MachinePolicy.load_reporting(path)` returns a `PolicyLoad` whose `ignored` says why,
   for the app's log. A deployment by an administrator, Intune or a group policy passes. On macOS and Linux the SDK does not check the owner: it takes the app's
   policy folder to be root's alone, so put the file where only root can write.
-- **Fail closed.** An unknown key is ignored and reported in `policy.warnings`; an unknown value narrows to `forbidden`; a
-  file the SDK cannot parse or open (not JSON, not an object, no access, held by another process) forbids standalone, local
-  MCP, local skills, built-in skills, web search, plain http and content logging, and turns time-stamps off. A warning names the key, never the value. The file may hold comments and trailing commas, as the .NET SDK allows.
-  `MachinePolicy.from_json` raises a `ValueError` for text that is not JSON; `load` catches it and forbids.
+- **Unknown keys and values.** An unknown key is ignored and reported in `policy.warnings`. An unknown value of
+  `standalone`, `plainHttp`, `mcp`, `skills`, `webSearch`, `builtinSkills` or `contentLogging` narrows to `forbidden`.
+- **A `server` that is not an http(s) address** is ignored and reported in `policy.warnings`. Then `standalone`, `mcp`,
+  `skills` and `webSearch` are `allowed`, unless the policy sets them. To keep them forbidden, set them to `forbidden`.
+- **An `endpoints` value that is not a list** is read as an empty list and reported in `policy.warnings`. Then no
+  endpoint is allowed, and `build()` refuses a standalone agent with `MachinePolicyError`.
+- **List entries.** In `endpoints`, `mcp` and `skills`, an entry that is not text, or is empty, is left out and reported.
+- **A file the SDK cannot parse or open** forbids standalone, local MCP, local skills, built-in skills, web search,
+  plain http and content logging. It also turns time-stamps off.
+- **Comments and trailing commas** may be in the file, as the .NET SDK allows. For text that is not JSON,
+  `MachinePolicy.from_json` raises a `ValueError`. `load` catches it and forbids.
+- **Check `policy.warnings` after loading a policy.** A warning names the key, never the value.
 - **A source that fails:** a host that reads its policy from somewhere else (the registry, a managed store) and cannot
   read it uses `MachinePolicy.UNREADABLE`, not `MachinePolicy.NONE`. It forbids the same, fixes `chatRetention` at the
   defaults (old chats are deleted after 90 days, at most 50 kept), locks those keys, and leaves `server` open, so the
