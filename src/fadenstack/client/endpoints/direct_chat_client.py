@@ -9,6 +9,7 @@ done; a transport it was given stays the caller's.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Sequence
 from contextlib import aclosing
 from dataclasses import replace
@@ -38,13 +39,16 @@ if TYPE_CHECKING:
 
     import httpx2
 
-    from fadenstack.client.endpoints.endpoint import ModelEndpoint
+    from fadenstack.client.endpoints.endpoint import EndpointDialect, ModelEndpoint
 
 __all__ = ["DirectChatClient"]
 
 Json = dict[str, Any]
 
 _ACCEPT: Final = "text/event-stream, application/json"
+
+_NO_LEVELS: Final = re.compile(r"think value\b[^\n]{0,40}\bis not supported", re.IGNORECASE)
+"""Ollama's answer to a thinking level the model does not have (0.17: `think value "low" is not supported for this model`)."""
 
 
 class DirectChatClient:
@@ -64,6 +68,34 @@ class DirectChatClient:
         """The endpoint this client talks to."""
         self.url: httpx2.URL = endpoint_chat_completions(self._transport.base)
         """The chat completions route."""
+        self._levels_refused = False
+
+    @property
+    def effort_levels_refused(self) -> bool:
+        """Whether the endpoint refused a thinking level (Ollama with qwen3: 400, `think value "low" is not supported for this
+        model`), so this client sends no level from then on (`EndpointDialect.effort_levels` False). The endpoint check reads
+        it. TypeScript: `effortLevelsRefused`."""
+        return self._levels_refused
+
+    @property
+    def _dialect(self) -> EndpointDialect:
+        """The endpoint's dialect, without levels once the endpoint refused one."""
+        dialect = self._transport.dialect
+        return replace(dialect, effort_levels=False) if self._levels_refused and dialect.effort_levels is not False else dialect
+
+    def _refuses_levels(
+        self, status: int, text: str, sent: str, messages: Sequence[ChatMessage], *, options: ChatOptions, stream: bool
+    ) -> bool:
+        """After a 400 that says the model takes no thinking level: True, once, when the request without levels differs from
+        the one refused, so the caller sends it again to the same endpoint through the same transport (ASVS 5.0 V12). Nothing
+        was generated, so nothing is sent twice. Any other answer stays an error."""
+        if status != 400 or self._levels_refused or _NO_LEVELS.search(text) is None:
+            return False
+        dialect = replace(self._transport.dialect, effort_levels=False)
+        if _dumps(endpoint_request(messages, options, self._model(options), stream, dialect)) == sent:
+            return False
+        self._levels_refused = True
+        return True
 
     async def aclose(self) -> None:
         """Closes the connections this client opened (not a transport it was given)."""
@@ -79,22 +111,34 @@ class DirectChatClient:
     async def complete(self, messages: Sequence[ChatMessage], options: ChatOptions | None = None) -> ChatResponse:
         """The whole answer at once."""
         opts = options if options is not None else ChatOptions()
-        body = _dumps(endpoint_request(messages, opts, self._model(opts), False, self._transport.dialect))
+        body = _dumps(endpoint_request(messages, opts, self._model(opts), False, self._dialect))
         response, text = await self._transport.request(self.url, lambda _: _build(body))
+        if not response.is_success and self._refuses_levels(
+            response.status_code, text, body, messages, options=opts, stream=False
+        ):
+            body = _dumps(endpoint_request(messages, opts, self._model(opts), False, self._dialect))
+            response, text = await self._transport.request(self.url, lambda _: _build(body))
         if not response.is_success:
             raise to_endpoint_error(response, text, self.endpoint.key is not None)
         answer = _to_answer(text)
-        return replace(answer, endpoint_marking=endpoint_marking(self._transport.dialect, response, opts))
+        return replace(answer, endpoint_marking=endpoint_marking(self._dialect, response, opts))
 
     async def stream(self, messages: Sequence[ChatMessage], options: ChatOptions | None = None) -> AsyncIterator[ChatUpdate]:
         """The answer as it streams: text, reasoning, whole tool calls, usage, the finish, then the endpoint's marking."""
         opts = options if options is not None else ChatOptions()
-        body = _dumps(endpoint_request(messages, opts, self._model(opts), True, self._transport.dialect))
+        body = _dumps(endpoint_request(messages, opts, self._model(opts), True, self._dialect))
         response = await self._transport.open(self.url, lambda _: _build(body))
         try:
             if not response.is_success:
-                raise to_endpoint_error(response, await text_of(response), self.endpoint.key is not None)
-            marking = endpoint_marking(self._transport.dialect, response, opts)
+                text = await text_of(response)
+                if not self._refuses_levels(response.status_code, text, body, messages, options=opts, stream=True):
+                    raise to_endpoint_error(response, text, self.endpoint.key is not None)
+                await response.aclose()
+                body = _dumps(endpoint_request(messages, opts, self._model(opts), True, self._dialect))
+                response = await self._transport.open(self.url, lambda _: _build(body))
+                if not response.is_success:
+                    raise to_endpoint_error(response, await text_of(response), self.endpoint.key is not None)
+            marking = endpoint_marking(self._dialect, response, opts)
             if _media_type(response) == "application/json":
                 # A server that answers a streamed request with one whole answer (review R2): read it as one, never as nothing.
                 for update in _updates_of(_to_answer(await text_of(response))):

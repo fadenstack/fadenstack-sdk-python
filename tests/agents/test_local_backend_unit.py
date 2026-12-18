@@ -10,6 +10,7 @@ Added for the port: every case here.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -214,6 +215,18 @@ async def test_says_what_the_dialect_says_about_thinking() -> None:
 
     switch = ModelEndpoint(base_url="http://localhost:1/v1", dialect=EndpointDialect.VLLM)
     assert (await backend(switch, thinks, definition=PLAIN).get_profile()).ui["reasoning"] == {"thinks_when_off": "always"}
+
+    # A model with no levels (qwen3 on Ollama): the check says so, or the dialect does; with levels gone Off cannot go lower.
+    no_levels = report_of(effort_levels=False)
+    assert (await backend(effort, no_levels, definition=PLAIN).get_profile()).ui["reasoning"] == {"effort_levels": False}
+    both = report_of(thinks_when_off=True, effort_levels=False)
+    assert (await backend(effort, both, definition=PLAIN).get_profile()).ui["reasoning"] == {
+        "thinks_when_off": "always",
+        "effort_levels": False,
+    }
+    bare = ModelEndpoint(base_url="http://localhost:1/v1", dialect=replace(EndpointDialect.OLLAMA, effort_levels=False))
+    assert (await backend(bare, definition=PLAIN).get_profile()).ui["reasoning"] == {"effort_levels": False}
+    assert "reasoning" not in (await backend(effort, report_of(effort_levels=True), definition=PLAIN).get_profile()).ui
 
 
 async def test_keeps_what_the_definition_says_about_reasoning_beside_the_dialects_word() -> None:

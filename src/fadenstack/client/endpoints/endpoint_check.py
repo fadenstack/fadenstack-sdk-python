@@ -31,6 +31,7 @@ from fadenstack.client.chat.types import (
     ReasoningEffort,
     ReasoningUpdate,
     TextPart,
+    TextUpdate,
     ToolCallsUpdate,
     ToolChoiceMode,
     ToolDefinition,
@@ -166,6 +167,11 @@ class EndpointReportData:
     """Whether the model thinks although the dialect's off switch was sent (the tool probe sends `reasoning_effort: "none"` and
     saw reasoning anyway: gpt-oss). None: the dialect sends no switch, or the probe did not run. Reports saved before this field
     read as None. TypeScript: `thinksWhenOff`."""
+    effort_levels: bool | None = None
+    """Whether the model takes a `reasoning_effort` level: False when the server answered `low` with a 400 that says the model has
+    none (Ollama with qwen3), True when it took it, None when not known (another error, a dialect without that switch, or the
+    probe did not run). Optional: reports saved before this field, and data an app makes, read as None. TypeScript:
+    `effortLevels`."""
     context_length: int | None
     """The context length that applies: the person's, else the server's running setting (Ollama: the model's `num_ctx`, else
     the loaded model's length in `/api/ps`), else None (unknown). TypeScript: `contextLength`."""
@@ -224,6 +230,7 @@ class EndpointReport(EndpointReportData):
                 "toolCalls": self.tool_calls,
                 "vision": self.vision,
                 "thinksWhenOff": self.thinks_when_off,
+                "effortLevels": self.effort_levels,
                 "contextLength": self.context_length,
                 "modelContextLength": self.model_context_length,
                 "pictures": self.pictures,
@@ -269,6 +276,7 @@ class EndpointReport(EndpointReportData):
             tool_calls=_flag(r.get("toolCalls")),
             vision=_flag(r.get("vision")),
             thinks_when_off=_flag(r.get("thinksWhenOff")),
+            effort_levels=_flag(r.get("effortLevels")),
             context_length=_count(r.get("contextLength")),
             model_context_length=_count(r.get("modelContextLength")),
             pictures=r.get("pictures") is True,
@@ -441,6 +449,7 @@ class EndpointCheck:
             tool_calls=None,
             vision=None,
             thinks_when_off=None,
+            effort_levels=None,
             context_length=None,
             model_context_length=None,
             pictures=False,
@@ -526,9 +535,11 @@ class EndpointCheck:
 
         # 3. The tool-call probe. It sends the dialect's own off switch (never the "lowest level" stand-in), and notes whether the
         # model reasoned anyway (thinks_when_off).
+        off_taken = False
         try:
             tool_calls, thinks_when_off = await _probe_tools(client, dialect, endpoint, stack)
             report = replace(report, tool_calls=tool_calls, thinks_when_off=thinks_when_off)
+            off_taken = True
         except FadenstackApiError as e:
             if e.status not in (400, 422, 500):
                 raise
@@ -554,7 +565,12 @@ class EndpointCheck:
             except FadenstackApiError:
                 report = replace(report, vision=False)
 
-        # 5. The context length.
+        # 5. Thinking levels: where the off switch was taken, one token at "low". A model with no levels (qwen3 on Ollama) gets a
+        # 400 for it, and then Low, Medium and High send no field (effort_levels).
+        if dialect.thinking == ThinkingSwitch.REASONING_EFFORT and off_taken:
+            report = replace(report, effort_levels=await _probe_levels(endpoint, dialect, stack))
+
+        # 6. The context length.
         running, maximum = await _context_of(transport, model, server, listing)
         context = options.context_length if options.context_length is not None else running
         report = replace(report, context_length=context, model_context_length=maximum)
@@ -663,6 +679,7 @@ async def _probe_tools(
     called = False
     finished = False
     reasoned = False
+    answer_text = ""
     asked = [UserMessage(role="user", content=f"Call the tool {_PROBE_TOOL} now, with no arguments.")]
     async for update in client.stream(asked, options):
         if isinstance(update, ToolCallsUpdate) and any(c.name == _PROBE_TOOL for c in update.calls):
@@ -671,7 +688,37 @@ async def _probe_tools(
             finished = True
         if isinstance(update, ReasoningUpdate) and update.text.strip() != "":
             reasoned = True
+        if isinstance(update, TextUpdate) and len(answer_text) < _THINK_END_SCAN:
+            answer_text += update.text
+    # A model that cannot stop thinking, told "none", may write its reasoning into the answer, ended by `</think>` (qwen3:4b on
+    # Ollama 0.17): it reasoned too.
+    if _THINK_END in answer_text:
+        reasoned = True
     return (True if called else False if finished else None), (None if dialect.thinking == ThinkingSwitch.NONE else reasoned)
+
+
+_THINK_END: Final = "</think>"
+"""The end of a reasoning block that a server left in the answer text."""
+_THINK_END_SCAN: Final = 64 * 1024
+"""How much of the probe's answer text is searched for it (the probe allows `_TOOL_PROBE_MAX_TOKENS` tokens)."""
+
+
+async def _probe_levels(endpoint: ModelEndpoint, dialect: EndpointDialect, stack: AsyncExitStack) -> bool | None:
+    """Whether the model takes a thinking level: one token at `low`. False when the endpoint refused it as a level the model
+    does not have (the chat client then sent the request again without it), True when it took it, None on any other error."""
+    # Its own client, with the levels assumed and the real off switch, so the answer is about "low" itself.
+    probe = replace(endpoint, dialect=replace(dialect, thinks_when_off=False, effort_levels=True))
+    transport = EndpointTransport(probe)
+    stack.push_async_callback(transport.aclose)
+    client = DirectChatClient(probe, transport)
+    try:
+        await client.complete(
+            [UserMessage(role="user", content="Reply with OK.")],
+            ChatOptions(max_tokens=1, reasoning_effort=ReasoningEffort.LOW),
+        )
+    except FadenstackError:
+        return False if client.effort_levels_refused else None
+    return not client.effort_levels_refused
 
 
 def _parse_json(text: str) -> object:

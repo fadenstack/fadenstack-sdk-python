@@ -54,7 +54,7 @@ from fadenstack.client import (
     ToolClass,
     ToolMode,
 )
-from fadenstack.client.chat.types import FinishUpdate, TextUpdate
+from fadenstack.client.chat.types import FinishUpdate, ReasoningEffort, TextUpdate
 from fadenstack.client.endpoints.endpoint_check import EndpointReportData
 from fadenstack.client.endpoints.text_watermarks import EndpointWatermarkStatus, TextWatermark
 from fadenstack.client.grants import GrantKind
@@ -649,7 +649,7 @@ class TestTheEndpointsWatermarkRecordedPerAnswer:
         assert marking["deterministic"] is True
 
 
-def report_with(thinks_when_off: bool | None, dialect: str) -> EndpointReport:
+def report_with(thinks_when_off: bool | None, dialect: str, effort_levels: bool | None = None) -> EndpointReport:
     return EndpointReport.of(
         EndpointReportData(
             base_url=LOCAL,
@@ -666,6 +666,7 @@ def report_with(thinks_when_off: bool | None, dialect: str) -> EndpointReport:
             tool_calls=True,
             vision=None,
             thinks_when_off=thinks_when_off,
+            effort_levels=effort_levels,
             context_length=None,
             model_context_length=None,
             pictures=False,
@@ -725,6 +726,43 @@ class TestTheThinkingMenuOfAStandaloneAgent:
         await agent.set_reasoning("off")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
         await (await agent.start_session()).send("Hi")
         assert chats(fake)[-1].json()["reasoning_effort"] == "none"
+
+    async def test_a_model_with_no_levels_that_thinks_anyway_qwen3_4b_offers_auto_and_off_only_and_off_sends_nothing(
+        self,
+    ) -> None:
+        agent, fake = with_dialect(EndpointDialect.OLLAMA, report_with(True, "ollama", False))
+        await agent.start()
+        assert list(agent.reasoning_choices.levels) == ["auto", "off"]
+        assert agent.reasoning_choices.thinks_when_off == "always"
+        await agent.set_reasoning("off")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        await (await agent.start_session()).send("Hi")
+        assert "reasoning_effort" not in chats(fake)[-1].json()
+
+    async def test_a_model_with_no_levels_that_stops_qwen3_8b_off_sends_none_and_a_saved_high_sends_nothing(
+        self,
+    ) -> None:
+        agent, fake = with_dialect(EndpointDialect.OLLAMA, report_with(False, "ollama", False))
+        await agent.start()
+        assert list(agent.reasoning_choices.levels) == ["auto", "off"]
+        assert agent.reasoning_choices.thinks_when_off is None
+        await agent.set_reasoning("off")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        await (await agent.start_session()).send("Hi")
+        assert chats(fake)[-1].json()["reasoning_effort"] == "none"
+        # A level picked before the check found none, or set by the app, goes out without the field.
+        app = (
+            FadenstackAgent.create_builder()
+            .use_endpoint(
+                ModelEndpoint(base_url=LOCAL, model="qwen3:8b", dialect=EndpointDialect.OLLAMA, transport=fake.transport),
+                report_with(False, "ollama", False),
+            )
+            .use_local_profile(definition_of(DEFINITION))
+            .use_reasoning(ReasoningEffort.HIGH)
+            .use_session_store(MemorySessionStore())
+            .use_approval_store(MemoryApprovalStore())
+            .build()
+        )
+        await (await app.start_session()).send("Hi")
+        assert "reasoning_effort" not in chats(fake)[-1].json()
 
     async def test_a_chat_template_dialect_keeps_the_off_switch_and_says_the_model_thinks_anyway(self) -> None:
         agent, fake = with_dialect(EndpointDialect.VLLM, report_with(True, "vllm"))

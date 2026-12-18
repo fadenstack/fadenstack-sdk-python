@@ -267,6 +267,25 @@ def test_the_off_switch_the_check_found_thinking_through_is_set_on_the_dialect(c
     assert plain.dialect.thinks_when_off is None
 
 
+def test_a_model_with_no_levels_the_check_found_is_set_on_the_dialect(created: Created) -> None:
+    report = EndpointReport.from_json(json.dumps({"effortLevels": False}))
+    new_builder().use_endpoint(
+        ModelEndpoint(base_url=LOCAL, model="m", dialect=EndpointDialect.OLLAMA), report
+    ).use_local_profile(AgentDefinition.from_json(DEFINITION)).build()
+    endpoint = cast("LocalBackend", created.last.backend)._settings.endpoint
+    assert endpoint is not None
+    assert endpoint.dialect is not None
+    assert (endpoint.dialect.name, endpoint.dialect.effort_levels) == ("ollama", False)
+    taken = EndpointReport.from_json(json.dumps({"effortLevels": True}))
+    new_builder().use_endpoint(ModelEndpoint(base_url=LOCAL, model="m", dialect=EndpointDialect.OLLAMA), taken).use_local_profile(
+        AgentDefinition.from_json(DEFINITION)
+    ).build()
+    kept = cast("LocalBackend", created.last.backend)._settings.endpoint
+    assert kept is not None
+    assert kept.dialect is not None
+    assert kept.dialect.effort_levels is None
+
+
 # ---- the notice for a standalone agent without the provenance module ----
 
 

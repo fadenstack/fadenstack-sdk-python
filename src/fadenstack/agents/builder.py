@@ -689,6 +689,11 @@ class AgentBuilder:
                 endpoint = replace(
                     endpoint, dialect=replace(endpoint.dialect or EndpointDialect.OPEN_AI_COMPATIBLE, thinks_when_off=True)
                 )
+            # The check found that the model takes no thinking level (qwen3 on Ollama): a level sends no field.
+            if endpoint is not None and self._endpoint_report is not None and self._endpoint_report.effort_levels is False:
+                endpoint = replace(
+                    endpoint, dialect=replace(endpoint.dialect or EndpointDialect.OPEN_AI_COMPATIBLE, effort_levels=False)
+                )
             # What the person turned on, under the policy: never more.
             chosen = self._local_options if self._local_options is not None else LocalProfileOptions()
             local = replace(

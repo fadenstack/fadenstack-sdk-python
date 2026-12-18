@@ -139,6 +139,18 @@ def test_a_model_that_thinks_when_off_changes_what_off_says_not_the_levels(when:
     assert ReasoningChoices.from_ui(ui({"thinks_when_off": "never"})) is ReasoningChoices.EVERYTHING
 
 
+def test_effort_levels_false_a_model_with_no_levels_offers_only_auto_and_off_and_keeps_the_note_on_off() -> None:
+    choices = ReasoningChoices.from_ui(ui({"effort_levels": False, "thinks_when_off": "always"}))
+    assert choices.levels == (AUTO, OFF)
+    assert choices.max is None
+    assert choices.thinks_when_off == "always"
+    assert ReasoningChoices.from_ui(ui({"effort_levels": False, "max": "none"})).max == ReasoningEffort.NONE
+    assert ReasoningChoices.from_ui(ui({"effort_levels": False, "max": "minimal"})).max == ReasoningEffort.NONE
+    assert ReasoningChoices.from_ui(ui({"effort_levels": False, "max": "high"})).max is None
+    assert len(ReasoningChoices.from_ui(ui({"effort_levels": True})).levels) == 5
+    assert len(ReasoningChoices.from_ui(ui({"effort_levels": "no"})).levels) == 5
+
+
 def test_the_levels_are_named_on_the_wire_and_parsed_back_off_as_none() -> None:
     assert [reasoning_wire(level) for level in REASONING_LEVELS] == ["auto", "none", "low", "medium", "high"]
     parsed = [parse_reasoning_level(name) for name in ["auto", "none", "off", "OFF", " High ", "bogus", 3, None]]

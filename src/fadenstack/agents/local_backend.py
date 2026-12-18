@@ -176,15 +176,22 @@ _JS_WHITESPACE: Final = "".join(
 
 def _reasoning_ui(dialect: EndpointDialect | None, report: EndpointReport | None) -> dict[str, object] | None:
     """What the endpoint's dialect says about the thinking menu, for the profile's `ui.reasoning`: no level where the dialect
-    sends no thinking switch (F7); a note on Off where the check found the model thinks anyway (F10). None: nothing to say, or a
-    host's own streamer (no dialect)."""
+    sends no thinking switch (F7); a note on Off where the check found the model thinks anyway (F10); only Auto and Off where the
+    model takes no level (`effort_levels`: False). None: nothing to say, or a host's own streamer (no dialect)."""
     if dialect is None:
         return None
     if dialect.thinking == ThinkingSwitch.NONE:
         return {"offered": False}
+    no_levels = dialect.thinking == ThinkingSwitch.REASONING_EFFORT and (
+        dialect.effort_levels is False or (report is not None and report.effort_levels is False)
+    )
+    ui: dict[str, object] = {}
     if dialect.thinks_when_off is True or (report is not None and report.thinks_when_off is True):
-        return {"thinks_when_off": "lowest" if dialect.thinking == ThinkingSwitch.REASONING_EFFORT else "always"}
-    return None
+        # Off sends the lowest level where the model has levels; with none it cannot stop.
+        ui["thinks_when_off"] = "lowest" if dialect.thinking == ThinkingSwitch.REASONING_EFFORT and not no_levels else "always"
+    if no_levels:
+        ui["effort_levels"] = False
+    return ui or None
 
 
 def _no_server(what: str) -> RuntimeError:

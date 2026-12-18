@@ -112,9 +112,15 @@ class EndpointDialect:
     sent for text people read (owner, 14 Nov; part of D18). TypeScript: `watermarkSwitchOff`."""
     thinks_when_off: bool | None = None
     """The check found that the model thinks although the off switch was sent (gpt-oss ignores `reasoning_effort: "none"`; it
-    knows only low, medium and high). With a `REASONING_EFFORT` switch, Off then sends `low`, the lowest level the model has;
+    knows only low, medium and high). With a `REASONING_EFFORT` switch, Off then sends `low`, the lowest level the model has,
+    or no field where the model has no levels (`effort_levels` False: the server then keeps the reasoning out of the answer);
     a `CHAT_TEMPLATE_KWARGS` switch has no lower level and still sends the off switch. Set from the check's report
     (`EndpointReport.thinks_when_off`); None means no. TypeScript: `thinksWhenOff`. .NET: `EndpointDialect.ThinksWhenOff`."""
+    effort_levels: bool | None = None
+    """False: the model takes no `reasoning_effort` level, only the off switch (Ollama with qwen3 answers 400, `think value
+    "low" is not supported for this model`). Low, medium and high then send no field, so the model thinks as it does by
+    default. Set from the check's report (`EndpointReport.effort_levels`), or by the chat client after that answer; None means
+    the levels are sent. TypeScript: `effortLevels`. .NET: `EndpointDialect.EffortLevels`."""
 
     OPEN_AI_COMPATIBLE: ClassVar[EndpointDialect]
     """Any server that speaks the OpenAI chat completions API: nothing beyond the common fields. TypeScript:

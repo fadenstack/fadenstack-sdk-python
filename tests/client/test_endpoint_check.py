@@ -485,6 +485,7 @@ async def test_the_report_round_trips_as_json() -> None:
         "toolCalls",
         "vision",
         "thinksWhenOff",
+        "effortLevels",
         "contextLength",
         "modelContextLength",
         "pictures",
@@ -514,6 +515,7 @@ def test_a_dotnet_report_reads_back() -> None:
     assert report.problems == (EndpointProblem.NO_TOOL_CALLS, EndpointProblem.OLLAMA_DEFAULT_CONTEXT)
     assert report.checked_at == datetime(2026, 11, 14, 10, 20, 30, 123000, tzinfo=UTC)
     assert report.thinks_when_off is None  # a report saved without the field
+    assert report.effort_levels is None
 
 
 @pytest.mark.parametrize("text", ["[]", "null", '"report"', "3"])
@@ -602,6 +604,98 @@ async def test_the_probe_keeps_the_real_off_switch_when_the_dialect_already_know
     )
     await check.run()
     assert next(r for r in fake.requests if tool_probe(r)).json()["reasoning_effort"] == "none"
+
+
+# ---- thinking levels the model does not have (Ollama with qwen3, 18 Dec 2026) ----
+
+
+def no_levels() -> httpx2.Response:
+    return OpenAiFake.error(
+        400,
+        {
+            "error": {
+                "message": 'think value "low" is not supported for this model',
+                "type": "api_error",
+                "param": None,
+                "code": None,
+            }
+        },
+    )
+
+
+def effort_of(request: OpenAiFakeRequest) -> object:
+    return request.json().get("reasoning_effort")
+
+
+def chats_of(fake: OpenAiFake) -> list[OpenAiFakeRequest]:
+    return [r for r in fake.requests if is_chat(r)]
+
+
+def refuse_levels(fake: OpenAiFake) -> None:
+    fake.intercept = lambda r: no_levels() if is_chat(r) and effort_of(r) in ("low", "medium", "high") else None
+
+
+async def test_a_400_for_low_gives_effort_levels_false_the_probe_asked_one_token_at_low_then_without_it() -> None:
+    check, fake = make()
+    refuse_levels(fake)
+    fake.answers.extend([OpenAiFake.text("OK"), CALL])
+    report = await check.run()
+    assert report.effort_levels is False
+    assert report.usable is True
+    probe = [r for r in chats_of(fake) if r.json().get("max_tokens") == 1 and effort_of(r) in ("low", None)][-2:]
+    assert [effort_of(r) for r in probe] == ["low", None]
+
+
+async def test_a_model_that_takes_low_gpt_oss_gives_true() -> None:
+    check, fake = make()
+    fake.answers.extend([OpenAiFake.text("OK"), CALL])
+    report = await check.run()
+    assert report.effort_levels is True
+    assert len([r for r in chats_of(fake) if effort_of(r) == "low"]) == 1
+
+
+async def test_another_error_leaves_it_unknown() -> None:
+    check, fake = make()
+    fake.intercept = lambda r: (
+        OpenAiFake.error(500, {"error": {"message": "boom"}}) if is_chat(r) and effort_of(r) == "low" else None
+    )
+    fake.answers.extend([OpenAiFake.text("OK"), CALL])
+    assert (await check.run()).effort_levels is None
+
+
+@pytest.mark.parametrize(
+    ("base_url", "dialect"),
+    [("http://localhost:8000/v1", EndpointDialect.VLLM), ("http://localhost:1234/v1", EndpointDialect.LM_STUDIO)],
+)
+async def test_a_dialect_without_reasoning_effort_sends_no_level_probe_and_leaves_it_unknown(
+    base_url: str, dialect: EndpointDialect
+) -> None:
+    check, fake = make(base_url, dialect)
+    fake.answers.extend([OpenAiFake.text("OK"), CALL])
+    report = await check.run()
+    assert report.effort_levels is None
+    assert [r for r in chats_of(fake) if effort_of(r) == "low"] == []
+
+
+async def test_reasoning_left_in_the_answer_text_ended_by_think_counts_as_thinking_when_off_qwen3_4b() -> None:
+    check, fake = make()
+    refuse_levels(fake)
+    fake.answers.extend([OpenAiFake.text("OK"), replace(CALL, content="Okay, the user wants a call.\n</think>\n\n")])
+    report = await check.run()
+    assert report.thinks_when_off is True
+    assert report.effort_levels is False
+
+
+async def test_effort_levels_round_trips_and_a_report_without_it_reads_as_none() -> None:
+    check, fake = make()
+    refuse_levels(fake)
+    fake.answers.extend([OpenAiFake.text("OK"), CALL])
+    report = await check.run()
+    assert json.loads(report.to_json())["effortLevels"] is False
+    assert EndpointReport.from_json(report.to_json()).effort_levels is False
+    without = json.loads(report.to_json())
+    del without["effortLevels"]
+    assert EndpointReport.from_json(json.dumps(without)).effort_levels is None
 
 
 # ---- pictures: what /models says, else the probe (F2) ----

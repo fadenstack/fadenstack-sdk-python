@@ -61,13 +61,17 @@ def endpoint_request(
     if isinstance(effort, str):
         effort = str(effort)
         if dialect.thinking == ThinkingSwitch.REASONING_EFFORT:
-            # A model that thinks when told "none" (gpt-oss) has "low" as its lowest level: Off sends that.
-            if effort == "none" and dialect.thinks_when_off is True:
-                body["reasoning_effort"] = "low"
-            elif effort == "xhigh" and not dialect.extra_high_effort:
-                body["reasoning_effort"] = "high"
-            else:
-                body["reasoning_effort"] = effort
+            levels = dialect.effort_levels is not False
+            if effort == "none":
+                # A model that thinks when told "none" (gpt-oss) has "low" as its lowest level: Off sends that. One with no
+                # levels (qwen3 on Ollama) cannot stop: Off sends no field, so the server keeps the reasoning out of the answer.
+                if dialect.thinks_when_off is not True:
+                    body["reasoning_effort"] = "none"
+                elif levels:
+                    body["reasoning_effort"] = "low"
+            elif levels:
+                body["reasoning_effort"] = "high" if effort == "xhigh" and not dialect.extra_high_effort else effort
+            # No levels: a level sends no field, and the model thinks as it does by default.
         elif dialect.thinking == ThinkingSwitch.CHAT_TEMPLATE_KWARGS:
             body["chat_template_kwargs"] = {"enable_thinking": effort != "none"}
     wire = body.get("messages")

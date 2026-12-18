@@ -27,7 +27,7 @@ import asyncio
 import json
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import timedelta
 from typing import Any, cast
 
@@ -526,6 +526,100 @@ def test_every_dialect_is_found_by_its_name_and_an_unknown_name_is_the_plain_one
         thinks_when_off=data["thinks_when_off"],
     )
     assert back == EndpointDialect.AZURE_OPEN_AI
+
+
+# ---- thinking levels a model does not have (Ollama with qwen3) ----
+
+
+def no_levels() -> httpx2.Response:
+    """Ollama 0.17.1's answer to `reasoning_effort: "low"` for qwen3 (measured 18 Dec 2026, also for "medium" and "high")."""
+    return OpenAiFake.error(
+        400,
+        {
+            "error": {
+                "message": 'think value "low" is not supported for this model',
+                "type": "api_error",
+                "param": None,
+                "code": None,
+            }
+        },
+    )
+
+
+def effort_of(request: OpenAiFakeRequest) -> object:
+    return request.json().get("reasoning_effort")
+
+
+def chats_of(fake: OpenAiFake) -> list[OpenAiFakeRequest]:
+    return [r for r in fake.requests if r.url.path.endswith("/chat/completions")]
+
+
+@pytest.mark.parametrize("effort", [ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH, ReasoningEffort.XHIGH])
+async def test_with_effort_levels_false_a_level_sends_no_field(effort: ReasoningEffort) -> None:
+    client, fake = make(dialect=replace(EndpointDialect.OLLAMA, effort_levels=False))
+    await streamed(client, ChatOptions(reasoning_effort=effort))
+    assert "reasoning_effort" not in fake.requests[0].json()
+
+
+async def test_off_sends_none_low_where_the_model_thinks_anyway_and_has_levels_and_nothing_where_it_has_none() -> None:
+    async def off(dialect: EndpointDialect) -> object:
+        client, fake = make(dialect=dialect)
+        await streamed(client, ChatOptions(reasoning_effort=ReasoningEffort.NONE))
+        return effort_of(fake.requests[0])
+
+    assert await off(EndpointDialect.OLLAMA) == "none"
+    assert await off(replace(EndpointDialect.OLLAMA, effort_levels=False)) == "none"  # qwen3:8b stops
+    assert await off(replace(EndpointDialect.OLLAMA, thinks_when_off=True)) == "low"  # gpt-oss
+    assert await off(replace(EndpointDialect.OLLAMA, thinks_when_off=True, effort_levels=False)) is None  # qwen3:4b
+
+
+async def test_streamed_the_refused_level_is_sent_once_more_without_the_field_and_never_again() -> None:
+    client, fake = make(dialect=EndpointDialect.OLLAMA)
+    fake.intercept = lambda r: no_levels() if r.url.path.endswith("/chat/completions") and effort_of(r) is not None else None
+    fake.answers.extend([OpenAiFake.text("391"), OpenAiFake.text("392")])
+
+    assert (await streamed(client, ChatOptions(reasoning_effort=ReasoningEffort.HIGH)))[0] == "391"
+    assert [effort_of(r) for r in chats_of(fake)] == ["high", None]
+    assert client.effort_levels_refused is True
+
+    assert (await streamed(client, ChatOptions(reasoning_effort=ReasoningEffort.LOW)))[0] == "392"
+    assert [effort_of(r) for r in chats_of(fake)] == ["high", None, None]
+
+
+async def test_whole_answers_too() -> None:
+    client, fake = make(dialect=EndpointDialect.OLLAMA)
+    fake.intercept = lambda r: no_levels() if r.url.path.endswith("/chat/completions") and effort_of(r) is not None else None
+    fake.answers.append(OpenAiFake.text("391"))
+    assert (await client.complete(HI, ChatOptions(reasoning_effort=ReasoningEffort.MEDIUM))).text == "391"
+    assert [effort_of(r) for r in chats_of(fake)] == ["medium", None]
+    assert client.effort_levels_refused is True
+
+
+async def test_a_level_is_not_sent_again_where_the_request_would_not_change_nor_after_another_400() -> None:
+    off, off_fake = make(dialect=EndpointDialect.OLLAMA)
+    off_fake.intercept = lambda _: no_levels()  # Off sends none, which is the same without levels
+    error = await failure(lambda: streamed(off, ChatOptions(reasoning_effort=ReasoningEffort.NONE)))
+    assert isinstance(error, FadenstackApiError)
+    assert error.status == 400
+    assert len(chats_of(off_fake)) == 1
+    assert off.effort_levels_refused is False
+
+    other, other_fake = make(dialect=EndpointDialect.OLLAMA)
+    other_fake.intercept = lambda _: OpenAiFake.error(400, {"error": {"message": "invalid request"}})
+    error = await failure(lambda: streamed(other, ChatOptions(reasoning_effort=ReasoningEffort.LOW)))
+    assert isinstance(error, FadenstackApiError)
+    assert error.status == 400
+    assert len(chats_of(other_fake)) == 1
+    assert other.effort_levels_refused is False
+
+
+async def test_a_second_refusal_after_the_retry_is_the_error() -> None:
+    client, fake = make(dialect=EndpointDialect.OLLAMA)
+    fake.intercept = lambda _: no_levels()
+    error = await failure(lambda: streamed(client, ChatOptions(reasoning_effort=ReasoningEffort.LOW)))
+    assert isinstance(error, FadenstackApiError)
+    assert error.status == 400
+    assert len(chats_of(fake)) == 2
 
 
 # ---- the transport rules ----

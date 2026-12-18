@@ -130,6 +130,9 @@ _RANK: Final[Mapping[ReasoningEffort, int]] = {
     ReasoningEffort.XHIGH: 5,
 }
 
+_AUTO_AND_OFF: Final[tuple[ReasoningLevel, ...]] = (ReasoningLevel.AUTO, ReasoningLevel.OFF)
+"""The levels left where the model takes no level (`ui.reasoning.effort_levels: false`): the others would send nothing."""
+
 
 class ReasoningChoices:
     """The levels an agent offers: always Auto and Off, and Low, Medium and High up to the maximum the server may set in the
@@ -138,7 +141,8 @@ class ReasoningChoices:
     not readable, all five are offered and Auto sends no field. With one, Auto means the maximum. `ui.reasoning.offered: false`
     (a standalone agent on a dialect with no thinking switch, F7) offers no level at all. `ui.reasoning.thinks_when_off`
     (`"lowest"`: Off sends the model's lowest level; `"always"`: the model thinks even when Off, F10) only changes what the Off
-    item says. .NET: `ReasoningChoices`."""
+    item says. `ui.reasoning.effort_levels: false` (a standalone model that takes no level, such as qwen3 on Ollama) offers only
+    Auto and Off. .NET: `ReasoningChoices`."""
 
     EVERYTHING: ClassVar[ReasoningChoices]
     """All five levels and no maximum: what an agent offers when its profile says nothing usable. TypeScript: `everything`."""
@@ -182,6 +186,10 @@ class ReasoningChoices:
         when = fields.get("thinks_when_off") if fields is not None else None
         thinks = when if when in ("lowest", "always") else None
         raw = fields.get("max") if fields is not None else None
+        if fields is not None and fields.get("effort_levels") is False:
+            # Low, Medium and High would send nothing; a maximum of none still leaves only Off and Auto (which then means Off).
+            no_cap = isinstance(raw, str) and raw.strip().lower() in ("none", "minimal")
+            return ReasoningChoices(_AUTO_AND_OFF, ReasoningEffort.NONE if no_cap else None, thinks)
         everything = ReasoningChoices(REASONING_LEVELS, None, thinks) if thinks is not None else ReasoningChoices.EVERYTHING
         if not isinstance(raw, str):
             return everything
