@@ -4,6 +4,51 @@ All notable changes to the Fadenstack Python SDK (the `fadenstack-sdk` package).
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/):
 before 1.0, a minor version may break the API, and this file says where it does.
 
+## [0.3.3] - 2026-12-22
+
+0.3.3 fixes thinking levels on Ollama models without them, such as qwen3, and keeps long tool results in their
+fence. No breaking change.
+
+### Security fixes
+
+None.
+
+### New
+
+- **The check tries the thinking level `low`**, with one token. Its result, `EndpointReport.effort_levels`, is `True`
+  when the server took it, `False` when Ollama refused it, and `None` otherwise. Also new:
+  `EndpointDialect.effort_levels` and `DirectChatClient.effort_levels_refused`.
+
+### Fixed
+
+- **Low, Medium and High no longer make chats fail on Ollama models without thinking levels**, such as qwen3.
+  They now send no `reasoning_effort`, and a standalone agent's profile lists only Auto and Off.
+- **When Ollama refuses a level the model lacks, the SDK sends the request once more without it**, and no level from
+  that client after that. Other errors stay errors. Nothing is generated twice.
+- **With thinking Off, qwen3:4b on Ollama no longer puts its reasoning into the answer.** The check marks it
+  `thinks_when_off`, and Off sends no field.
+- **The standalone page now says when two agent settings apply** (`docs/standalone.md`). The agent definition's
+  `local_mcp_mode` and `local_skills_mode` apply only with a server. Without a server, `LocalProfileOptions` decides.
+  Behaviour is unchanged.
+- **The SBOM follows no named standard.** Earlier GitHub release pages should not have named one. It lists the
+  package's own files, not the packages it depends on.
+- **A fenced tool result now stays inside its fence when cut, previewed or read with `read_result`.** The SDK's cut
+  note follows outside it.
+
+### Known limitations
+
+- **A machine policy's `server` that is not an http(s) address is ignored, with a warning** (`docs/machine-policy.md`).
+  Then `standalone`, `mcp`, `skills` and `webSearch` are `allowed`, unless the policy sets them. Check
+  `policy.warnings` after loading a policy.
+- There is no UI package. An app draws its own interface. [docs/parity.md](docs/parity.md) lists every feature the
+  Python SDK does not have.
+- No option to trust one more certificate authority. For a server the operating system does not trust, pass an
+  `httpx2` transport that trusts it (`transport=`), as `samples/livecheck_phases.py` does with `--ca`.
+- The key store on macOS (the login keychain) has not been tested on a Mac.
+
+Report a vulnerability to security@fadenstack.com, never in a public issue. Help: <https://fadenstack.com/support/> (German:
+<https://fadenstack.com/de/support/>).
+
 ## [0.3.2] - 2026-12-07
 
 The first release of the Python SDK, at the version of the TypeScript and .NET SDKs 0.3.2. It is 0.3.2rc2 with changes to

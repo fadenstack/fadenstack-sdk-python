@@ -3,7 +3,7 @@
 Build agents that run on a device: a script, a service or a desktop program. They are governed by a Fadenstack server, or run on the person's own AI server in [standalone mode](standalone.md).
 
 !!! note "Server version"
-    This version of the SDK (0.3.2) is built against Fadenstack server 0.7.1 and 0.7.2; from 0.7.2 the profile carries the model's window, which [the history budget](sessions.md#what-a-request-carries) then follows. The TypeScript SDK states that agents need a server 0.4.2 or later; the Python SDK does not check the version itself.
+    This version of the SDK (0.3.3) is built against Fadenstack server 0.7.1 and 0.7.2; from 0.7.2 the profile carries the model's window, which [the history budget](sessions.md#what-a-request-carries) then follows. The TypeScript SDK states that agents need a server 0.4.2 or later; the Python SDK does not check the version itself.
     Where a server lacks a route that a newer feature uses, the SDK says so where it can:
     `list_server_tools()` answers `None`, signing in by pairing raises a `FadenstackPairingUnsupportedError`, and an agent built
     with `require_host_tool_policy_checks()` refuses to start.
