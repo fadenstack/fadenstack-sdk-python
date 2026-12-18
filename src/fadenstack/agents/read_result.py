@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from fadenstack.agents.context_builder import inclusion, is_blank, part_marks
+from fadenstack.agents.context_builder import fenced_slice, inclusion, is_blank, part_marks
 from fadenstack.agents.tools import AgentTool, ToolCallContext, define_tool
 from fadenstack.agents.transcript import EntryTypes, TranscriptEntry
 from fadenstack.client import JsonSchema, ToolClass
@@ -112,10 +112,15 @@ def read_from_transcript(transcript: Sequence[TranscriptEntry], args: Mapping[st
         return f'No earlier result of this conversation has the id "{_safe(call)}".'
     total = _n(len(text))
     marked = _part(text, words) if words is not None else None
+    # Every slice of a result comes back inside the fences it stands in (`fenced_slice`): a part of a fenced result is
+    # data, as the whole was.
     if marked is not None:
+        slice_text, slice_start, slice_end = fenced_slice(text, marked.start, marked.end)
         return (
-            f'[read_result {_safe(call)}: the part "{_safe(words or "")}", characters {_n(marked.start)} to {_n(marked.end)} '
-            f"of {total}]\n" + text[marked.start : marked.end] + ("" if marked.whole else f"\n[More from offset {marked.end}.]")
+            f'[read_result {_safe(call)}: the part "{_safe(words or "")}", characters {_n(slice_start)} to {_n(slice_end)} '
+            f"of {total}]\n"
+            + slice_text
+            + ("" if marked.whole and slice_end == marked.end else f"\n[More from offset {slice_end}.]")
         )
     if words is not None:
         found = _passages(text, words)
@@ -129,9 +134,9 @@ def read_from_transcript(transcript: Sequence[TranscriptEntry], args: Mapping[st
     length = _whole(args.get("length"))
     start = max(0, min(offset if offset is not None else 0, len(text)))
     take = max(1, min(length if length is not None else READ_RESULT_DEFAULT_LENGTH, READ_RESULT_MAX_LENGTH))
-    end = min(len(text), start + take)
+    slice_text, start, end = fenced_slice(text, start, min(len(text), start + take))
     head = f"[read_result {_safe(call)}: characters {_n(start)} to {_n(end)} of {total}{_spans(text, start, end)}]\n"
-    return head + text[start:end] + (f"\n[More from offset {end}.]" if end < len(text) else "")
+    return head + slice_text + (f"\n[More from offset {end}.]" if end < len(text) else "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,7 +218,7 @@ def _search_conversation(entries: Sequence[TranscriptEntry], words: str) -> str:
             continue
         if not isinstance(text, str) or len(text) == 0:
             continue
-        for passage in _passages(text, words):
+        for passage in _passages(text, words, entry.type == EntryTypes.TOOL_COMPLETE):
             found.append(f"[{label}, characters {_n(passage.start)} to {_n(passage.end)}]\n{passage.text}")
             if len(found) == READ_RESULT_MAX_PASSAGES:
                 break
@@ -231,7 +236,8 @@ class _Passage:
     text: str
 
 
-def _passages(text: str, words: str) -> list[_Passage]:
+def _passages(text: str, words: str, fenced: bool = True) -> list[_Passage]:
+    """Up to three passages around `words`; a tool result's (`fenced`) inside the fences they stand in (`fenced_slice`)."""
     found: list[_Passage] = []
     haystack = _fold(text)
     needle = _fold(words)
@@ -242,8 +248,13 @@ def _passages(text: str, words: str) -> list[_Passage]:
             break
         start = max(0, hit - READ_RESULT_PASSAGE_LENGTH // 2)
         end = min(len(text), start + READ_RESULT_PASSAGE_LENGTH)
-        found.append(_Passage(start, end, text[start:end]))
-        at = end
+        if fenced:
+            sliced, from_, to = fenced_slice(text, start, end)
+            found.append(_Passage(from_, to, sliced))
+            at = max(end, to)
+        else:
+            found.append(_Passage(start, end, text[start:end]))
+            at = end
     return found
 
 

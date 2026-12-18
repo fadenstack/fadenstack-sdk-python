@@ -53,6 +53,7 @@ __all__ = [
     "dropped_marker",
     "dropped_marker_read_back",
     "dropped_turns",
+    "fenced_slice",
     "inclusion",
     "instructions_tokens",
     "is_blank",
@@ -427,17 +428,65 @@ def _fenced_source(fence: _OwnFence) -> tuple[str, str | None]:
     return (fence.body, None) if fence.tag in cleaned else (cleaned, field)
 
 
+def _fence_line_around(text: str, at: int) -> tuple[int, int] | None:
+    """The SDK fence line that position `at` falls inside (after its first character, before its end), as its start and end, or
+    None. .NET: `FenceLineAround`."""
+    p = text.rfind("<<", 0, at + 1) if at > 0 else -1
+    if p < 0:
+        return None
+    line = _FENCE_LINE.match(text[p : p + 140])
+    return (p, p + line.end()) if line is not None and p + line.end() > at else None
+
+
+def fenced_slice(text: str, start: int, end: int) -> tuple[str, int, int]:
+    """Characters `start` to `end` of a tool result as `read_result` gives them back, inside the fences they come from: first the
+    opening line and header of every SDK fence open at `start` (outermost first), then the slice, then the closing line of every
+    fence open at `end` (innermost first). So a part of a fenced result reads as data again, as the whole did. A start or end
+    inside a fence line, or a start inside a header, moves to the line's start (an end that would then be at or before `start`
+    moves to the line's end). Returns the text and where it begins and ends in `text`. Text without fences comes back as its
+    slice. TypeScript: `fencedSlice`. .NET: `ContextBuilder.FencedSlice`."""
+    first = _fence_line_around(text, start)
+    if first is not None:
+        start = first[0]
+    for m in _FENCE_OPEN.finditer(text):
+        if m.start() >= start:
+            break
+        header = text.find("\n", m.end())
+        if header < 0 or header >= start:
+            start = m.start()
+            break
+    last = _fence_line_around(text, end)
+    if last is not None:
+        end = last[0] if last[0] > start else last[1]
+    end = max(end, start)
+    opened = ""
+    open_lines: list[str] = []
+    for m in _FENCE_OPEN.finditer(text):
+        if m.start() >= end:
+            break
+        close = f"<<end {m.group(1)} {m.group(2)}>>"
+        close_at = text.find(close, m.end())
+        if close_at < 0:
+            continue
+        if m.start() < start <= close_at:
+            opened += text[m.start() : text.find("\n", m.end()) + 1]
+        if close_at >= end:
+            open_lines.append(close)
+    out = opened + text[start:end]
+    if open_lines:
+        out += ("" if out.endswith("\n") or not out else "\n") + "\n".join(reversed(open_lines))
+    return out, start, end
+
+
 def kept_for_cut(text: str, at: int) -> tuple[str, int]:
     """The first `at` characters of a tool result for a cut, with the closing line of every SDK fence the cut leaves open,
     innermost first, so the cut note after them stands outside every fence (the Nextcloud kit, 13 Dec: the cut dropped
     `<<end kind TAG>>`, and the note stood inside the fence). A cut inside a fence line goes back to the line's start. A fence
     counts as open when its closing line comes after the cut. `at` is where the text goes on. TypeScript: `keptForCut`. .NET:
     `ContextBuilder.KeptForCut`."""
-    p = text.rfind("<<", 0, at + 1) if at > 0 else -1
-    if p >= 0:
-        line = _FENCE_LINE.match(text[p : p + 140])
-        if line is not None and p + line.end() > at:
-            at = p
+    inside = _fence_line_around(text, at)
+    if inside is not None:
+        at = inside[0]
     open_lines: list[str] = []
     for m in _FENCE_OPEN.finditer(text):
         if m.start() >= at:
