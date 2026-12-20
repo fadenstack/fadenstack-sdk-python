@@ -4,7 +4,7 @@ All notable changes to the Fadenstack Python SDK (the `fadenstack-sdk` package).
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/):
 before 1.0, a minor version may break the API, and this file says where it does.
 
-## [0.3.3] - 2026-12-22
+## [0.3.3] - 2026-12-21
 
 0.3.3 fixes thinking levels on Ollama models without them, such as qwen3, and keeps long tool results in their
 fence. No breaking change.
