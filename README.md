@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/banner-dark.png">
+    <img alt="Fadenstack SDK for Python: governed AI agents inside your own software" src="docs/images/readme/banner-light.png" width="100%">
+  </picture>
+</p>
+
 # Fadenstack SDK for Python
 
 This is the Python SDK for [Fadenstack](https://fadenstack.com), on PyPI as `fadenstack-sdk`: `pip install fadenstack-sdk`
