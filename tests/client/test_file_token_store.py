@@ -689,10 +689,10 @@ async def test_a_sign_in_this_store_wrote_is_read_by_the_net_sdks_file_token_sto
     (file,) = files(folder)
     assert file.name == hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".token"
 
-    # the built assembly's own store (its token set has no user yet; a file that has one still loads)
+    # the built assembly's own store (its token set carries the user too)
     read = json.loads(_dotnet(script, "load", folder, {"key": key}, tmp_path))
     assert read is not None, "the .NET SDK found no sign-in under the key"
-    assert_same(read, replace(kept, user=None))
+    assert_same(read, kept)
 
     # the current token set, with the assembly's own JSON options and protection
     assert_same(json.loads(_dotnet(script, "decode", folder, {}, tmp_path, file=file)), kept)
