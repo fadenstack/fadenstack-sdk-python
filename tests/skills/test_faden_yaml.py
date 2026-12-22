@@ -11,6 +11,8 @@ as keys) is ported.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from fadenstack.skills import MAX_YAML_BYTES, FadenYamlError, YamlValue, parse_faden_yaml
@@ -142,6 +144,27 @@ def test_is_bounded_by_its_size_because_nothing_can_be_referenced() -> None:
     listed = parsed["a"]
     assert isinstance(listed, list)
     assert len(listed) == 10000
+
+
+def test_reads_a_flow_value_over_many_lines_once_not_once_per_line() -> None:
+    lines = (MAX_YAML_BYTES - 16) // 3
+    unclosed = "k: [\n" + "a,\n" * lines
+    started = time.perf_counter()
+    with pytest.raises(FadenYamlError, match="A bracket in the YAML is not closed"):
+        parse_faden_yaml(unclosed)
+    parsed = parse_faden_yaml(f"{unclosed}]\nnext: 1\n")
+    assert time.perf_counter() - started < 2  # quadratic before: over two minutes each
+    assert isinstance(parsed, dict)
+    listed = parsed["k"]
+    assert isinstance(listed, list)
+    assert len(listed) == lines
+
+
+def test_joins_the_lines_of_a_flow_value_with_a_space_and_goes_on_after_its_closing_line() -> None:
+    parsed = parse_faden_yaml("k: [a\n  b, 'c\n  d', {x:\n  1}]\nnext: [1,\n 2]\nlast: 3\n")
+    assert show(parsed) == '{k:["a b","c d",{x:1}],next:[1,2],last:3}'
+    with pytest.raises(FadenYamlError, match="A flow value in the YAML is followed by more text"):
+        parse_faden_yaml("k: [a,\n  b] c\n")
 
 
 def test_holds_a_key_such_as_proto_as_a_key_and_nothing_else() -> None:
