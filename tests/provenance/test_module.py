@@ -52,6 +52,7 @@ from fadenstack.provenance import (
     similarity_classifier,
 )
 from fadenstack.provenance import module as module_file
+from fadenstack.provenance.reader_text import MAX_READER_TEXT_LENGTH
 from fadenstack.testing import FakeProvenanceOptions
 from fadenstack.testing.fake_gateway import FakeModelRequest, FakeReply
 
@@ -232,6 +233,28 @@ async def test_placing_content_gives_a_tool_call_the_receipt_of_the_answer_it_ca
     receipts = [s.request.get("receipt_id") for s in r.gateway.provenance_records]
     assert receipts == [r.gateway.receipts[0].id, None]
     assert {"layer": "watermark", "method": "model", "applied": False} in _layers(seen[1])
+
+
+async def test_html_longer_than_the_reader_reads_is_recorded_by_its_content_and_placed_with_its_record() -> None:
+    # Compliance's blind review (22 Dec): markup longer than the reader reads has no text hash; it is still recorded by its
+    # content, signed, and placed with its record.
+    html = f"<p>{LONG}</p><!--{'x' * MAX_READER_TEXT_LENGTH}-->"
+    editor = Editor()
+    r = await run([_fill_field(editor)], "fill_field", {"text": html})
+    await r.session.send("Write the reply.")
+    signed = r.gateway.provenance_records[0]
+    request = signed.request
+    assert [request["content_sha256"], request["media_type"], request["edit_kind"]] == [
+        await text_sha256(html),
+        "text/html",
+        "generated",
+    ]
+    assert "text_sha256" not in request
+    record_id = signed.signed.record.id
+    report = _dump(r.gateway.placements[0].report)
+    assert report["record_id"] == record_id
+    assert {"layer": "metadata", "method": "signed-record", "applied": True} in report["layers"]
+    assert f'data-ai-generated="{record_id}"' in editor.html
 
 
 async def test_placing_content_finds_a_record_of_html_or_markdown_by_the_words_a_reader_copies() -> None:

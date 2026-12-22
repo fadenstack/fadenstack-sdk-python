@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache, lru_cache
+from functools import cache
+from itertools import accumulate
 from typing import Final, Literal, Protocol, cast
 
 from fadenstack.client import normalize_text, text_sha256
@@ -60,9 +62,28 @@ def has_reader_text(media_type: str) -> bool:
     return kind in _HTML_TYPES or kind in _MARKDOWN_TYPES
 
 
+MAX_READER_TEXT_LENGTH: Final = 1_000_000
+"""The longest markup read for its reader's text, in UTF-16 code units (TypeScript's `length`): a longer text is not read, so a
+text's size bounds the time it takes (Compliance's blind review, 22 Dec). Every SDK uses the same number."""
+
+
+def _utf16_length(text: str) -> int:
+    """How many UTF-16 code units `text` has: a character outside the Basic Multilingual Plane counts two, as in TypeScript."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _too_long(text: str) -> bool:
+    """Whether markup is longer than `MAX_READER_TEXT_LENGTH` UTF-16 code units (and so is not read)."""
+    if len(text) > MAX_READER_TEXT_LENGTH:
+        return True
+    return len(text) * 2 > MAX_READER_TEXT_LENGTH and _utf16_length(text) > MAX_READER_TEXT_LENGTH
+
+
 def reader_text(text: str, media_type: str) -> str:
     """The text a reader sees of `text`: of HTML and Markdown as `html_text` and `markdown_text` read it, anything else as it
-    is."""
+    is. Markup longer than a million UTF-16 code units is not read: it comes back as it is."""
+    if _too_long(text):
+        return text
     kind = bare_type(media_type)
     if kind in _HTML_TYPES:
         return html_text(text)
@@ -73,8 +94,9 @@ def reader_text(text: str, media_type: str) -> str:
 
 async def reader_text_sha256(text: str, media_type: str) -> str | None:
     """For HTML and Markdown: SHA-256 of the text a reader sees, normalised as content is hashed (`text_sha256`), hex -- the
-    record request's `text_sha256`. None for any other media type, and for markup with no text to read."""
-    if not has_reader_text(media_type):
+    record request's `text_sha256`. None for any other media type, and for markup with no text to read or longer than a million
+    UTF-16 code units (it is not read)."""
+    if not has_reader_text(media_type) or _too_long(text):
         return None
     plain = normalize_text(reader_text(text, media_type))
     return await text_sha256(plain) if plain else None
@@ -203,6 +225,36 @@ def _tag_end(html: str, start: int) -> int:
     return -1
 
 
+def _tag_ends(html: str) -> list[int]:
+    """`_tag_end` for every start at once, read from the end: element k is `_tag_end(html, k)`. The scan's state at a place (in a
+    quote, or after an `=`) decides the rest, so each state's answer at k follows from the answers at k + 1."""
+    n = len(html)
+    plain = [-1] * (n + 1)  # no quote open and no "=" before: the state `_tag_end` starts in
+    after_equals = in_double = in_single = -1  # the other states' answers, at k + 1
+    for k in range(n - 1, -1, -1):
+        c = html[k]
+        following = plain[k + 1]
+        if c == ">":
+            p = e = k + 1
+        elif c == "=":
+            p = e = after_equals
+        elif c == '"':
+            p, e, in_double = following, in_double, following
+        elif c == "'":
+            p, e, in_single = following, in_single, following
+        elif c in _HTML_SPACES:
+            p, e = following, after_equals
+        else:
+            p = e = following
+        after_equals = e
+        plain[k] = p
+    return plain
+
+
+_HTML_SPACES: Final = frozenset("\t\n\f\r ")
+_TAG_NAME_END: Final = re.compile(r"[\t\n\f\r />]")
+
+
 def _after_end_tag(html: str, name: str, start: int) -> int:
     """Just after the end tag `</name ...>` from `start` on, ignoring ASCII case; the text's end when there is none."""
     k = html.find("</", start)
@@ -219,6 +271,12 @@ def scan_html(html: str, visit: Callable[[HtmlPiece], None]) -> None:  # noqa: P
     """HTML in pieces, in order and covering all of it, as the reader's text reads it."""
     n = len(html)
     text = 0  # where the text not yet visited starts
+    # Each "<" that is not a tag would otherwise read on to the end again: `last_gt` ends the search for a ">" at once,
+    # `name_from` and `name_to` keep where the last tag name read ends (a "<" inside it ends there too), and `ends` gives where
+    # each tag closes once one was never closed. The TypeScript and .NET SDKs read tags the same way.
+    last_gt = html.rfind(">")
+    name_from = name_to = -1
+    ends: list[int] | None = None
 
     def flush(end: int) -> None:
         if end > text:
@@ -237,7 +295,7 @@ def scan_html(html: str, visit: Callable[[HtmlPiece], None]) -> None:  # noqa: P
         following = html[i + 1] if i + 1 < n else ""
         if following in ("!", "?"):
             # <!DOCTYPE ...>, <![CDATA[...]]>, <?xml ...?>: to the next ">"
-            close = html.find(">", i + 2)
+            close = -1 if i + 2 > last_gt else html.find(">", i + 2)
             if close < 0:
                 i = html.find("<", i + 1)
                 continue
@@ -251,11 +309,16 @@ def scan_html(html: str, visit: Callable[[HtmlPiece], None]) -> None:  # noqa: P
         if name_at >= n or not _is_ascii_letter(html[name_at]):
             i = html.find("<", i + 1)  # a "<" in the text
             continue
-        j = name_at
-        while j < n and not _ends_tag_name(html[j]):
-            j += 1
-        close = _tag_end(html, j)
+        if name_from < name_at < name_to:
+            j = name_to
+        else:
+            found = _TAG_NAME_END.search(html, name_at)
+            j = n if found is None else found.start()
+            name_from, name_to = name_at, j
+        close = _tag_end(html, j) if ends is None else ends[j]
         if close < 0:
+            if ends is None:
+                ends = _tag_ends(html)
             i = html.find("<", i + 1)  # never closed: text
             continue
         flush(i)
@@ -385,12 +448,14 @@ def markdown_text(markdown: str) -> str:  # noqa: PLR0915
     for k, raw in enumerate(lines):
         line = raw
         if fence is not None:
-            d = 0
+            # The markers are read in place, so a line of many is not copied once per marker (Compliance's blind review, 22 Dec).
+            d = inside = 0
             q = _QUOTE.match(line)
             while d < fence.depth and q is not None:
-                line = line[q.end() :]
+                inside = q.end()
                 d += 1
-                q = _QUOTE.match(line)
+                q = _QUOTE.match(line, inside)
+            line = line[inside:]
             close_fence = _FENCE.match(line)
             if (
                 close_fence is not None
@@ -404,12 +469,13 @@ def markdown_text(markdown: str) -> str:  # noqa: PLR0915
                 kinds[k] = "code"
             bodies.append(line)
             continue
-        depth = 0
+        depth = at = 0
         q = _QUOTE.match(line)
         while q is not None:
-            line = line[q.end() :]
+            at = q.end()
             depth += 1
-            q = _QUOTE.match(line)
+            q = _QUOTE.match(line, at)
+        line = line[at:]
         bodies.append(line)
         opening = _FENCE.match(line)
         if opening is not None and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
@@ -434,6 +500,7 @@ def markdown_text(markdown: str) -> str:  # noqa: PLR0915
             kinds[r] = "row"
             r += 1
 
+    defined = _Definitions(definitions)
     segments: list[_Segment] = []
     previous = cast("_LineState", "start")
     for k in range(len(lines)):
@@ -448,7 +515,7 @@ def markdown_text(markdown: str) -> str:  # noqa: PLR0915
             continue
         if kind == "row":
             for cell in _table_cells(body):
-                _inline(cell, definitions, segments)
+                _inline(cell, defined, segments)
                 segments.append(_CELL)
             segments.append(_NEWLINE)
             previous = "other"
@@ -477,7 +544,7 @@ def markdown_text(markdown: str) -> str:  # noqa: PLR0915
                 if task is not None:
                     body = body[task.end() :]
                 now = "list"
-        _inline(body, definitions, segments)
+        _inline(body, defined, segments)
         segments.append(_NEWLINE)
         previous = now
 
@@ -544,6 +611,10 @@ class _Delimiter:
     open: bool
     close: bool
     matched: bool = False
+    place: int = 0
+    """An open run's place in the list of open runs (`_pair_emphasis`)."""
+    gone: bool = False
+    """An open run that a closer before it took away (`_pair_emphasis`)."""
 
 
 _Token = _TextToken | _LiteralToken | _Delimiter
@@ -571,25 +642,10 @@ def _is_space(c: str) -> bool:
     return ord(c) in _SPACES
 
 
-def _inline(line: str, definitions: set[str], segments: list[_Segment]) -> None:
+def _inline(line: str, definitions: _Definitions, segments: list[_Segment]) -> None:
     """One line's inline Markdown, as segments: emphasis that pairs goes, code and escapes stay as they are."""
-    tokens = _tokenize(line, definitions)
-    # Emphasis: a closing run takes the nearest opening run of its character; runs that pair go, the others stay text.
-    openers: list[int] = []
-    for k, t in enumerate(tokens):
-        if not isinstance(t, _Delimiter):
-            continue
-        if t.close:
-            m = len(openers) - 1
-            while m >= 0 and _delimiter_at(tokens, openers[m]).char != t.char:
-                m -= 1
-            if m >= 0:
-                _delimiter_at(tokens, openers[m]).matched = True
-                t.matched = True
-                del openers[m:]
-                continue
-        if t.open:
-            openers.append(k)
+    tokens = _tokenize(_Reading(line), 0, len(line), definitions, 0)
+    _pair_emphasis(tokens)
     for t in tokens:
         if isinstance(t, _LiteralToken):
             segments.append(_Segment(literal=True, text=t.text))
@@ -599,13 +655,106 @@ def _inline(line: str, definitions: set[str], segments: list[_Segment]) -> None:
             segments.append(_Segment(literal=False, text=t.char * t.length))
 
 
-def _delimiter_at(tokens: list[_Token], index: int) -> _Delimiter:
-    token = tokens[index]
-    assert isinstance(token, _Delimiter)  # noqa: S101 - the openers list holds only delimiters
-    return token
+def _pair_emphasis(tokens: list[_Token]) -> None:
+    """Emphasis: a closing run takes the nearest opening run of its character, and the openers after that one go; runs that pair
+    go, the others stay text. Each character keeps its own stack of open runs, so a closer finds its opener without passing the
+    other characters' runs (many "*" openers and then many "_" closers took time growing with the product of their numbers)."""
+    openers: list[_Delimiter] = []  # the open runs, in order; `gone` once a closer took one before them
+    by_char: dict[str, list[_Delimiter]] = {}
+    for t in tokens:
+        if not isinstance(t, _Delimiter):
+            continue
+        if t.close:
+            stack = by_char.get(t.char)
+            while stack and stack[-1].gone:
+                stack.pop()
+            if stack:
+                opener = stack.pop()
+                opener.matched = True
+                t.matched = True
+                for gone in openers[opener.place :]:
+                    gone.gone = True
+                del openers[opener.place :]
+                continue
+        if t.open:
+            t.place = len(openers)
+            openers.append(t)
+            by_char.setdefault(t.char, []).append(t)
 
 
-def _tokenize(s: str, definitions: set[str]) -> list[_Token]:  # noqa: PLR0915
+@dataclass(slots=True)
+class _Definitions:
+    """The labels of a text's reference definitions, and the length of the longest."""
+
+    labels: set[str]
+    longest: int = 0
+
+    def __post_init__(self) -> None:
+        self.longest = max(map(len, self.labels), default=0)
+
+
+_BACKTICK_RUN: Final = re.compile(r"`+")
+
+
+class _Reading:
+    """One text as `_tokenize` reads it, with what one pass over it found, so that no search reads the text again and again
+    (Compliance's blind review, 22 Dec): where each run of backticks is, the brackets' pairs, and the characters other than
+    spaces and tabs before each place."""
+
+    __slots__ = ("_pairs", "_runs", "_solid", "text")
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._runs: dict[int, list[int]] | None = None
+        self._pairs: dict[str, dict[int, int]] = {}
+        self._solid: list[int] | None = None
+
+    def backticks(self, start: int, length: int, stop: int) -> int:
+        """Where the next run of exactly `length` backticks from `start` (and before `stop`) starts, or -1. `start` is never
+        inside a run: it is just after the opening run."""
+        if self._runs is None:
+            runs: dict[int, list[int]] = {}
+            for run in _BACKTICK_RUN.finditer(self.text):
+                runs.setdefault(run.end() - run.start(), []).append(run.start())
+            self._runs = runs
+        starts = self._runs.get(length)
+        if not starts:
+            return -1
+        k = bisect_left(starts, start)
+        return starts[k] if k < len(starts) and starts[k] < stop else -1
+
+    def matching(self, at: int, opener: str, closer: str) -> int:
+        """The `closer` that closes the `opener` at `at`, nested pairs and escaped characters skipped; -1 for none."""
+        s = self.text
+        run = 0
+        while at - run - 1 >= 0 and s[at - run - 1] == "\\":
+            run += 1
+        if run % 2 == 1:
+            return _scan(s, at, opener, closer)
+        pairs = self._pairs.get(opener)
+        if pairs is None:
+            pairs = self._pairs[opener] = _pairs(s, opener, closer)
+        return pairs.get(at, -1)
+
+    def solid(self, start: int, stop: int) -> int:
+        """How many characters other than spaces and tabs the text has from `start` to `stop`."""
+        if self._solid is None:
+            self._solid = [0, *accumulate(0 if c in (" ", "\t") else 1 for c in self.text)]
+        return self._solid[stop] - self._solid[start]
+
+
+MAX_LINK_DEPTH: Final = 32
+"""How deep link text is read for links inside it; deeper link text is read as text (and the stack stays small)."""
+
+
+_INLINE: Final = re.compile(r"[\\`<!\[*_~]")
+"""The characters inline Markdown can start at; the text between them is read as it is."""
+
+
+def _tokenize(reading: _Reading, start: int, stop: int, definitions: _Definitions, depth: int) -> list[_Token]:  # noqa: PLR0915
+    """The inline Markdown of the reading's text from `start` to `stop`, as tokens. A link's text is read in place, as a part of
+    its own that its brackets end, so nested links copy no text and one reading's tables serve every part."""
+    s = reading.text
     tokens: list[_Token] = []
     text: list[str] = []
 
@@ -614,17 +763,24 @@ def _tokenize(s: str, definitions: set[str]) -> list[_Token]:  # noqa: PLR0915
             tokens.append(_TextToken("".join(text)))
         text.clear()
 
-    i = 0
-    while i < len(s):
+    i = start
+    while i < stop:
+        special = _INLINE.search(s, i, stop)
+        if special is None:
+            text.append(s[i:stop])
+            break
+        if special.start() > i:
+            text.append(s[i : special.start()])
+            i = special.start()
         c = s[i]
-        if c == "\\" and i + 1 < len(s) and s[i + 1] in _ASCII_PUNCTUATION:
+        if c == "\\" and i + 1 < stop and s[i + 1] in _ASCII_PUNCTUATION:
             push()
             tokens.append(_LiteralToken(s[i + 1]))
             i += 2
             continue
         if c == "`":
-            run = _run_of(s, i, "`")
-            close = _backticks(s, i + run, run)
+            run = _run_of(s, i, "`", stop)
+            close = reading.backticks(i + run, run, stop)
             if close < 0:
                 text.append(s[i : i + run])
                 i += run
@@ -637,24 +793,28 @@ def _tokenize(s: str, definitions: set[str]) -> list[_Token]:  # noqa: PLR0915
             i = close + run
             continue
         if c == "<":
-            link = _AUTOLINK.match(s, i) or _EMAIL_AUTOLINK.match(s, i)
+            link = _AUTOLINK.match(s, i, stop) or _EMAIL_AUTOLINK.match(s, i, stop)
             if link is not None:
                 push()
                 tokens.append(_LiteralToken(link.group(1)))
                 i += len(link.group(0))
                 continue
-        image = c == "!" and i + 1 < len(s) and s[i + 1] == "["
+        image = c == "!" and i + 1 < stop and s[i + 1] == "["
         if c == "[" or image:
-            found = _link_at(s, i + 1 if image else i, definitions)
+            opening = i + 1 if image else i
+            found = _link_at(reading, opening, stop, definitions)
             if found is not None:
                 push()
-                tokens.extend(_tokenize(found[0], definitions))
+                if depth < MAX_LINK_DEPTH:
+                    tokens.extend(_tokenize(reading, opening + 1, found[0], definitions, depth + 1))
+                else:
+                    tokens.append(_TextToken(s[opening + 1 : found[0]]))
                 i = found[1]
                 continue
         if c in ("*", "_", "~"):
-            run = _run_of(s, i, c)
-            before = s[i - 1] if i > 0 else " "
-            after = s[i + run] if i + run < len(s) else " "
+            run = _run_of(s, i, c, stop)
+            before = s[i - 1] if i > start else " "
+            after = s[i + run] if i + run < stop else " "
             left = not _is_space(after) and (not _is_punctuation(after) or _is_space(before) or _is_punctuation(before))
             right = not _is_space(before) and (not _is_punctuation(before) or _is_space(after) or _is_punctuation(after))
             push()
@@ -674,46 +834,55 @@ def _tokenize(s: str, definitions: set[str]) -> list[_Token]:  # noqa: PLR0915
     return tokens
 
 
-def _run_of(s: str, at: int, c: str) -> int:
-    """How many `c` in a row from `at`."""
+def _run_of(s: str, at: int, c: str, stop: int | None = None) -> int:
+    """How many `c` in a row from `at` (to `stop`)."""
+    end = len(s) if stop is None else stop
     k = at
-    while k < len(s) and s[k] == c:
+    while k < end and s[k] == c:
         k += 1
     return k - at
 
 
-def _backticks(s: str, start: int, length: int) -> int:
-    """Where the next run of exactly `length` backticks from `start` starts, or -1."""
-    k = s.find("`", start)
-    while k >= 0:
-        run = _run_of(s, k, "`")
-        if run == length:
-            return k
-        k = s.find("`", k + run)
-    return -1
-
-
-def _link_at(s: str, opening: int, definitions: set[str]) -> tuple[str, int] | None:
-    """A link at `opening` (its `[`): inline `[text](...)`, a reference `[text][ref]` or `[text][]`, or `[text]` that is
-    defined. The link's text and where it ends."""
-    close = _matching(s, opening, "[", "]")
-    if close < 0:
+def _link_at(reading: _Reading, opening: int, stop: int, definitions: _Definitions) -> tuple[int, int] | None:
+    """A link at `opening` (its `[`) that ends before `stop`: inline `[text](...)`, a reference `[text][ref]` or `[text][]`,
+    or `[text]` that is defined. Where its text ends (its `]`) and where the link ends."""
+    s = reading.text
+    close = reading.matching(opening, "[", "]")
+    if close < 0 or close >= stop:
         return None
-    text = s[opening + 1 : close]
-    following = s[close + 1] if close + 1 < len(s) else ""
+    following = s[close + 1] if close + 1 < stop else ""
     if following == "(":
-        end = _matching(s, close + 1, "(", ")")
-        return None if end < 0 else (text, end + 1)
+        end = reading.matching(close + 1, "(", ")")
+        return None if end < 0 or end >= stop else (close, end + 1)
     if following == "[":
-        end = _matching(s, close + 1, "[", "]")
-        if end < 0:
+        end = reading.matching(close + 1, "[", "]")
+        if end < 0 or end >= stop:
             return None
-        reference = s[close + 2 : end]
-        return (text, end + 1) if _label_of(text if reference == "" else reference) in definitions else None
-    return (text, close + 1) if _label_of(text) in definitions else None
+        label = (opening + 1, close) if end == close + 2 else (close + 2, end)
+        return (close, end + 1) if _defined(reading, *label, definitions) else None
+    return (close, close + 1) if _defined(reading, opening + 1, close, definitions) else None
 
 
-@lru_cache(maxsize=4)
+MAX_LABEL_LENGTH: Final = 999
+"""The longest text that names a definition, in UTF-16 code units, as CommonMark's 999 characters of a link label: a longer one
+names none, so no label is read longer than that, however long a defined label is. Every SDK uses the same number."""
+
+
+def _defined(reading: _Reading, start: int, stop: int, definitions: _Definitions) -> bool:
+    """Whether the reading's text from `start` to `stop` is a defined reference label. A label is never shorter than its
+    characters other than spaces and tabs, so a text with more of them than the longest label is not compared: nested brackets
+    would otherwise make each label copy the rest of the line; nor is a text longer than `MAX_LABEL_LENGTH`, nor one with a `]`
+    (a definition's label has none, so only innermost brackets are compared, and they never overlap). The TypeScript and .NET
+    SDKs read labels the same way."""
+    if not definitions.labels or stop - start > MAX_LABEL_LENGTH or reading.text.find("]", start, stop) >= 0:
+        return False
+    if stop - start > MAX_LABEL_LENGTH // 2 and _utf16_length(reading.text[start:stop]) > MAX_LABEL_LENGTH:
+        return False
+    if reading.solid(start, stop) > definitions.longest:
+        return False
+    return _label_of(reading.text[start:stop]) in definitions.labels
+
+
 def _pairs(s: str, opener: str, closer: str) -> dict[int, int]:
     """Every unescaped `opener` of `s` mapped to the `closer` that closes it, in one pass. Unclosed openers are absent."""
     pairs: dict[int, int] = {}
@@ -729,20 +898,6 @@ def _pairs(s: str, opener: str, closer: str) -> dict[int, int]:
             pairs[stack.pop()] = k
         k += 1
     return pairs
-
-
-def _matching(s: str, at: int, opener: str, closer: str) -> int:
-    """The `closer` that closes the `opener` at `at`, nested pairs and escaped characters skipped; -1 for none.
-
-    PARITY: TypeScript scans forward from every `[`, which is quadratic on text such as a million `[`. The pairs are
-    computed once per text here, with the same answers.
-    """
-    run = 0
-    while at - run - 1 >= 0 and s[at - run - 1] == "\\":
-        run += 1
-    if run % 2 == 0:
-        return _pairs(s, opener, closer).get(at, -1)
-    return _scan(s, at, opener, closer)
 
 
 def _scan(s: str, at: int, opener: str, closer: str) -> int:
