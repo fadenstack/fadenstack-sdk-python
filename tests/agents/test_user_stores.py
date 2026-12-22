@@ -33,7 +33,7 @@ from .agent_level_support import USERS, agent_for
 from .helpers import PAGE_CONTRACT, Pages
 from .my_data_support import PROTECTOR
 
-BOOKKEEPING = {"apps", "audit"}
+BOOKKEEPING = {"apps", "audit", "owner.sha256"}
 
 
 @pytest.fixture(autouse=True)

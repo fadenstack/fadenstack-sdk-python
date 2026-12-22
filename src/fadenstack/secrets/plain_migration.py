@@ -59,10 +59,15 @@ def _files_in(folder: Path, pattern: str) -> Iterator[Path]:
         yield from (f for f in sorted(folder.glob(pattern)) if f.is_file())
 
 
+def _not_set_aside(folder: Path) -> bool:
+    """A folder set aside whole (`aside.*`), or one that holds the shared-folder marker, is left unopened."""
+    return not folder.name.lower().startswith("aside.") and not (folder / "shared-folder.marker").is_file()
+
+
 def _candidates(data_root: Path) -> list[Path]:
     """The files the owner-only protector writes: sign-ins, approvals and their seal key (shared, and in each person's folder)."""
     users = data_root / "users"
-    people = sorted(p for p in users.iterdir() if p.is_dir()) if users.is_dir() else []
+    people = sorted(p for p in users.iterdir() if p.is_dir() and _not_set_aside(p)) if users.is_dir() else []
     found = [
         *_files_in(data_root / "tokens", "*.token"),
         *_files_in(data_root / "approvals", "*.json"),

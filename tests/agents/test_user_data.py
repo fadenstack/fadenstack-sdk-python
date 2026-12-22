@@ -207,7 +207,7 @@ def test_a_governed_user_named_standalone_lands_elsewhere(tmp_path: Path, user: 
     user_id = paths.governed_user_id(user)
     folder = paths.user_folder(user_id)
     assert str(users(tmp_path, "standalone")).casefold() != folder.casefold()
-    assert folder == str(users(tmp_path, "governed." + user))
+    assert folder == str(users(tmp_path, paths.user_segment(user_id)))
     assert folder == paths.user_folder(paths.governed_user_id(user))  # deterministic
     assert paths.user(user_id, "sessions") == os.path.join(folder, "sessions")
     assert not users(tmp_path, "standalone").exists()
@@ -216,7 +216,7 @@ def test_a_governed_user_named_standalone_lands_elsewhere(tmp_path: Path, user: 
 @pytest.mark.parametrize("user", ["standalone ", "standalone.", "stand/alone", "u-1"])
 def test_another_user_id_keeps_its_safe_name(tmp_path: Path, user: str) -> None:
     assert paths.governed_user_id(user) == user
-    assert paths.user_folder(paths.governed_user_id(user)) == str(users(tmp_path, paths.safe_name(user)))
+    assert paths.user_folder(paths.governed_user_id(user)) == str(users(tmp_path, paths.user_segment(user)))
     assert str(users(tmp_path, "standalone")).casefold() != paths.user_folder(user).casefold()
 
 
@@ -225,11 +225,12 @@ def test_a_server_id_that_starts_with_the_marker_never_gets_the_governed_standal
     # "standalone". It gets the marker once more, so its folder is its own.
     literal = paths.governed_user_id("governed:standalone")
     assert literal == "governed:governed:standalone"
-    assert paths.user_folder(literal) == str(users(tmp_path, "governed.governed_standalone"))
+    assert paths.user_folder(literal) == str(users(tmp_path, paths.user_segment(literal)))
+    assert os.path.basename(paths.user_folder(literal)).startswith("governed.h.")
     assert paths.user_folder(paths.governed_user_id("standalone")) != paths.user_folder(literal)
     assert paths.user_folder(paths.governed_user_id("standalone")) == str(users(tmp_path, "governed.standalone"))  # unchanged
     assert paths.user_folder(paths.governed_user_id("Governed:x")) == str(
-        users(tmp_path, "Governed_x")
+        users(tmp_path, paths.user_segment("Governed:x"))
     )  # another case: no marker
 
 

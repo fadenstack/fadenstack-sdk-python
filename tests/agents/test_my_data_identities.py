@@ -239,7 +239,7 @@ def test_the_server_an_app_records_is_an_http_or_https_address_only() -> None:
 
 def test_the_identity_in_use_is_named_by_its_folder() -> None:
     assert current_folder_name(None) is None
-    assert current_folder_name("../..") == "_____"  # a hostile user id stays one folder below `users`
+    assert current_folder_name("../..") == paths.user_segment("../..")  # a hostile user id stays one folder below `users`
     assert current_folder_name("u-1") == "u-1"
 
 

@@ -485,11 +485,11 @@ def test_deleting_never_goes_outside_the_data_root(tmp_path: Path) -> None:
 
 async def test_a_user_id_with_path_parts_is_deleted_as_one_folder_below_users() -> None:
     await seed_chat(person("../.."), SLUG, "s1", "hostile")
-    assert is_dir(os.path.join(paths.data_root(), "users", "_____"))
+    assert is_dir(os.path.join(paths.data_root(), "users", paths.user_segment("../..")))
 
     await delete_my_data(user_id="../..", app_name=SLUG, slug=SLUG)
 
-    assert not is_dir(os.path.join(paths.data_root(), "users", "_____"))
+    assert not is_dir(os.path.join(paths.data_root(), "users", paths.user_segment("../..")))
     assert is_dir(paths.data_root())
 
 

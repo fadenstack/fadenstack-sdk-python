@@ -38,6 +38,7 @@ from fadenstack.agents.my_data import (
     remove_app_data,
 )
 from fadenstack.client.storage import paths
+from fadenstack.client.storage import person_folders as storage_person_folders
 
 __all__ = [
     "HostDataRemoval",
@@ -127,7 +128,12 @@ def list_identities(
         folders = sorted((entry.name, entry.path) for entry in scanned if entry.is_dir(follow_symlinks=True))
     listed: list[MyDataIdentity] = []
     for name, folder in folders:
-        if (current is not None and name.lower() == current.lower()) or _is_link(folder) or not os.listdir(folder):
+        if (
+            (current is not None and name.lower() == current.lower())
+            or _is_link(folder)
+            or not storage_person_folders.is_listable(folder)
+            or not os.listdir(folder)
+        ):
             continue
         apps = list_apps(folder, this_app, this_agent)
         own = [a for a in apps if a.is_this_app]

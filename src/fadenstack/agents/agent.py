@@ -197,7 +197,7 @@ from fadenstack.client import (
 )
 from fadenstack.client.manifest import ManifestApp, ManifestMcpProgram, ManifestSdk, ManifestToolOutput
 from fadenstack.client.models import BuiltinSkillsSettings, LocalMcpSettings, LocalSkillsSettings, PlainHttpMode
-from fadenstack.client.storage import paths
+from fadenstack.client.storage import paths, person_folders
 from fadenstack.secrets import default_protector
 
 if TYPE_CHECKING:
@@ -647,6 +647,26 @@ class FadenstackAgent:
         return self._profile
 
     @property
+    def earlier_data_set_aside(self) -> bool:
+        """True when the SDK set earlier data of this person's id aside, and the app has not yet shown that to the person. It
+        happens when an older version kept the data of two ids in one folder, or a folder could not be told to belong to this
+        id. The SDK moved that folder as it was, without opening it, and started a fresh one. Check it after `start`, show a
+        notice once, then call `acknowledge_earlier_data_set_aside`. False when nobody is signed in, or when nothing was set
+        aside. .NET: `EarlierDataSetAside`."""
+        principal = self._profile.principal if self._profile is not None else None
+        return principal is not None and os.path.isfile(person_folders.notice_file(paths.user_folder(principal.user_id)))
+
+    def acknowledge_earlier_data_set_aside(self) -> None:
+        """Says the person has seen the notice (`earlier_data_set_aside`): removes the flag, so the property is false from now on.
+        It does nothing when there is no flag, and it never touches the set-aside folder. .NET:
+        `AcknowledgeEarlierDataSetAside`."""
+        principal = self._profile.principal if self._profile is not None else None
+        if principal is None:
+            return
+        with contextlib.suppress(OSError):  # gone already, or it could not be removed: the notice shows again at the next start
+            os.remove(person_folders.notice_file(paths.user_folder(principal.user_id)))
+
+    @property
     def is_started(self) -> bool:
         """TypeScript: `isStarted`."""
         return self._profile is not None
@@ -1036,6 +1056,8 @@ class FadenstackAgent:
         host_has_both = settings.sessions is not None and settings.approval_store is not None
         if adopt and principal is not None and not host_has_both:
             adopt_user_data(principal.user_id, settings.logger)
+        if principal is not None:
+            paths.user(principal.user_id)  # gets the person's folder ready: one folder per exact id, a shared one set aside
         protector = settings.secret_protector
 
         def folder(name: str) -> str:

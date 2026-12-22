@@ -20,6 +20,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Final
 
+from fadenstack.client.storage import person_folders
 from fadenstack.secrets import owner_only
 
 __all__ = [
@@ -256,13 +257,17 @@ def data(*parts: str) -> str:
 
 
 def user(user_id: str, *parts: str) -> str:
-    """A folder of one user's own content (`data_root()/users/<user>/...`), created, owner only. .NET: `User`."""
-    return _ensure(data_root(), ("users", _user_segment(user_id), *parts))
+    """A folder of one user's own content (`data_root()/users/<user>/...`), created, owner only. The first time in a process for
+    a person it gets their folder ready (`person_folders.prepare`): one folder per exact id, and a folder two ids may share is set
+    aside unopened. .NET: `User`."""
+    root = data_root()
+    person_folders.prepare(root, user_id, user_segment(user_id), legacy_user_segment(user_id), is_plain_id(user_id))
+    return _ensure(root, ("users", user_segment(user_id), *parts))
 
 
 def logs(user_id: str | None) -> str:
     """The log folder, or one user's below it; created, owner only. .NET: `Logs`."""
-    return _ensure(log_root(), () if user_id is None else (safe_name(user_id),))
+    return _ensure(log_root(), () if user_id is None else (user_segment(user_id),))
 
 
 def log_folder(folder: str | os.PathLike[str]) -> str:
@@ -278,8 +283,9 @@ def log_folder(folder: str | os.PathLike[str]) -> str:
 
 
 def user_folder(user_id: str) -> str:
-    """One user's folder (`data_root()/users/<user>`), not created. .NET: `UserFolder` (internal)."""
-    return os.path.join(data_root(), "users", _user_segment(user_id))
+    """One user's folder (`data_root()/users/<user>`), not created. Public: an app asks here, not by its own copy of the rule.
+    .NET: `UserFolder` (public)."""
+    return os.path.join(data_root(), "users", user_segment(user_id))
 
 
 STANDALONE_USER_ID: Final = "standalone"
@@ -303,10 +309,39 @@ def governed_user_id(user_id: str) -> str:
     return user_id
 
 
-def _user_segment(user_id: str) -> str:
-    """The folder name of a user below `users/`: the safe name, but for an id that starts with `GOVERNED_MARKER` a `governed.` in
-    front of the safe name of the rest. `safe_name` turns every dot into an underscore, so no safe name has one and this name
-    cannot equal the folder of any other id, `standalone` included."""
+_PLAIN_ID_MAX_LENGTH: Final = 64
+
+
+def is_plain_id(user_id: str) -> bool:
+    """Whether an id is plain: 1 to 64 characters, only `a-z`, `0-9`, `-` and `_`, and `safe_name` leaves it as it is (so a
+    device name such as `con` is not plain). A plain id is its own folder name. A server's ids are lowercase UUIDs, so they are
+    plain, and so is `standalone`. .NET: `IsPlainId` (internal)."""
+    return person_folders.matches_plain_characters(user_id) and safe_name(user_id) == user_id
+
+
+def _hashed_or_plain(identifier: str) -> str:
+    if is_plain_id(identifier):
+        return identifier
+    tail = safe_name(identifier)[:_PLAIN_ID_MAX_LENGTH]
+    if tail.endswith(" "):
+        tail = tail[:-1] + "_"
+    return "h." + person_folders.sha256_hex(identifier)[:20] + "." + tail
+
+
+def user_segment(user_id: str) -> str:
+    """The folder name of a user below `users/`. A plain id (`is_plain_id`) is its own name. Any other id gets `h.`, the first 20
+    lowercase hex characters of the SHA-256 of the id exactly as given (UTF-8), a dot, and its `safe_name` cut to 64 characters (a
+    space left at the end becomes `_`): one folder per exact id, so ids that differ only in letter case, or in a dot against an
+    underscore, never share one. An id that starts with `GOVERNED_MARKER` gets `governed.` and the same rule applied to the
+    rest. No plain id has a dot, so no name here equals another id's. .NET: `UserSegment` (internal)."""
+    if user_id.startswith(GOVERNED_MARKER):
+        return "governed." + _hashed_or_plain(user_id[len(GOVERNED_MARKER) :])
+    return _hashed_or_plain(user_id)
+
+
+def legacy_user_segment(user_id: str) -> str:
+    """The folder name an earlier SDK gave a user: the safe name (`governed.` and the safe name of the rest for a governed id).
+    Not one-to-one; used only to find a folder two ids may share. .NET: `LegacyUserSegment` (internal)."""
     if user_id.startswith(GOVERNED_MARKER):
         return "governed." + safe_name(user_id[len(GOVERNED_MARKER) :])
     return safe_name(user_id)

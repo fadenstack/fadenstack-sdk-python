@@ -204,3 +204,21 @@ def test_the_log_entries_keep_the_net_ids_names_and_levels() -> None:
         "NoKeyStore",
         "warning",
     )
+
+
+def test_the_move_leaves_set_aside_and_shared_folders_unopened(tmp_path: Path) -> None:
+    def plant(relative: str) -> None:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(PLAIN)
+
+    plant("users/u-1/approvals/docs.json")
+    plant("users/aside.20261201T000000Z.u-2/approvals/docs.json")
+    plant("users/u-3/approvals/docs.json")
+    plant("users/u-3/shared-folder.marker")
+
+    assert plain_migration.run(make(), tmp_path)
+
+    assert OsKeyStoreProtector.is_encrypted((tmp_path / "users/u-1/approvals/docs.json").read_bytes())
+    assert (tmp_path / "users/aside.20261201T000000Z.u-2/approvals/docs.json").read_bytes() == PLAIN
+    assert (tmp_path / "users/u-3/approvals/docs.json").read_bytes() == PLAIN
