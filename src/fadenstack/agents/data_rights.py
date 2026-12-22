@@ -140,6 +140,9 @@ class DataDeletion:
     other_identities_removed: int = 0
     """How many other identities' data the removal took as well: the ones the person ticked (`also_for`). TypeScript:
     `otherIdentitiesRemoved`."""
+    other_identities_left: tuple[MyDataIdentity, ...] = ()
+    """The ticked identities whose data could not be removed, or not all of it (a file in use, or the OS refused): the rest of
+    the removal went. The person closes the app that uses them and removes again. .NET: `OtherIdentitiesLeft`."""
     person_folders_left: int = 0
     """An app's own folders (`UsePersonFolders`) that stayed because a file in them is in use (Windows: an app still runs with it,
     such as a browser); the rest of the removal went. The panel asks the person to close the app and remove again. .NET:
@@ -1114,7 +1117,8 @@ async def delete_my_data(
     one a fresh listing still holds, or nothing is removed (`ValueError`, or `TypeError` for something that is no identity). The
     order is .NET's: the identities are checked against the disk, the app's `before_removal` runs (it stops what holds its own
     folders open; when it raises, nothing is removed), the SDK's own data goes (`delete_sdk_data`), then the other identities',
-    then the log files (this app's own, or with `ALL_APPS` every file in the user's log folder; a file that stays is counted and
+    each on its own, so one that cannot go is in `other_identities_left` and the rest still go, then the log files (this app's
+    own, or with `ALL_APPS` every file in the user's log folder; a file that stays is counted and
     logged), then the host's own data (`host_removal`, else `host_data`), counted with the SDK's. `user_id` is the signed-in
     person's user id (None for a server that names no user); `sign_in_server` the address the agent's sign-in is kept under.
     The stores the host passed stay the host's: say so with `host_session_store_left` and `host_approval_store_left`. It does not
@@ -1141,18 +1145,26 @@ async def delete_my_data(
     if on_plan is not None:
         on_plan(plan)
     if others:
-        try:
-            results = [remove_identity(o, scope, app_name, slug, list(person_folders)) for o in others]
-        except OSError as error:
-            write_log(logger, AgentLog.DATA_DELETION_FAILED, {"ErrorType": failure_kind(error)})
-            raise
-        removed = sum(r[0] for r in results)
+        removed = folders_left = 0
+        not_removed: list[MyDataIdentity] = []
+        for other in others:
+            # Each on its own, off the event loop: one whose folder is in use stays and is reported, the others still go. A
+            # running answer of that identity finishes its line first, so the removal takes it too (`chat_removals`).
+            try:
+                went, stayed = await asyncio.to_thread(remove_identity, other, scope, app_name, slug, list(person_folders))
+            except OSError as error:
+                write_log(logger, AgentLog.DATA_DELETION_FAILED, {"ErrorType": failure_kind(error)})
+                not_removed.append(other)
+                continue
+            removed += went
+            folders_left += stayed
         write_log(logger, AgentLog.DATA_DELETED, {"Folders": removed})
         deletion = replace(
             deletion,
             folders_removed=deletion.folders_removed + removed,
-            other_identities_removed=len(others),
-            person_folders_left=deletion.person_folders_left + sum(r[1] for r in results),
+            other_identities_removed=len(others) - len(not_removed),
+            other_identities_left=tuple(not_removed),
+            person_folders_left=deletion.person_folders_left + folders_left,
         )
     # The app's own log files go with the person's data (the desktop's, Office's, every host's that logs with the SDK); with
     # ALL_APPS every other file in the user's log folder too. Never raises: a file that stays is counted and logged.

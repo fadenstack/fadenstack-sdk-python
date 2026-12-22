@@ -1649,8 +1649,9 @@ class FadenstackAgent:
         Afterwards the stores start empty. It does not sign out (that is the host's call). It leaves stores the host passed to
         their owner -- they may hold other people's data -- but says so in the result, so a host never believes a person's data
         gone that its own store still keeps. What the server keeps is for its operator to erase. `options.also_for` names other
-        identities (from `my_data_identities`) whose data in the same scope goes too. An answer still running at the removal goes
-        on on the screen, but it does not write its chat again. .NET: `DeleteMyDataAsync`. TypeScript: `deleteMyData`."""
+        identities (from `my_data_identities`) whose data in the same scope goes too. One that could not be removed as a whole
+        does not stop the rest: it is in `other_identities_left`. An answer still running at the removal goes on on the screen,
+        but it does not write its chat again. .NET: `DeleteMyDataAsync`. TypeScript: `deleteMyData`."""
         scope = options.scope if options is not None else DataScope.THIS_APP
         also_for = options.also_for if options is not None else ()
         await self.start()

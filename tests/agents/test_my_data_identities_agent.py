@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from fadenstack.agents import data_rights
 from fadenstack.agents.agent import FadenstackAgent
 from fadenstack.agents.approvals import ApprovalDecision, ApprovalRequest
 from fadenstack.agents.builder import AgentBuilder, AppDescription
@@ -169,6 +170,30 @@ async def test_only_the_ticked_identity_loses_this_apps_data_the_others_keep_the
     assert chats_of("standalone", AGENT_A) == 3
     assert chats_of("user-3", AGENT_A) == 1
     assert chats_of("user-4", AGENT_B) == 4
+
+
+async def test_one_identity_that_cannot_go_does_not_stop_the_others_and_the_result_names_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = await anna(gateway())
+    await a.start()
+    seed_all()
+    ticked = await a.my_data_identities(DataScope.ALL_APPS)
+    in_use = next(i for i in ticked if i.folder == "user-2")
+    real = data_rights.remove_identity
+
+    def remove(identity: MyDataIdentity, *args: object) -> tuple[int, int]:
+        if identity.folder == in_use.folder:
+            raise PermissionError("in use")  # Windows: another app holds a file of it open
+        return real(identity, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(data_rights, "remove_identity", remove)
+    deletion = await a.delete_my_data(MyDataOptions(scope=DataScope.ALL_APPS, also_for=tuple(ticked)))
+
+    assert deletion.other_identities_removed == len(ticked) - 1
+    assert deletion.other_identities_left == (in_use,)
+    assert has("user-2")
+    assert not any(has(user) for user in ("standalone", "user-3", "user-4"))
 
 
 async def test_an_identity_a_fresh_listing_does_not_hold_is_refused_and_nothing_is_removed() -> None:
