@@ -3,7 +3,10 @@ on the next start. .NET: `EarlierDataSetAsideTests.cs`. The listing and the plai
 
 from __future__ import annotations
 
+import io
 import os
+import time
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,7 +14,7 @@ import pytest
 
 from fadenstack.agents.agent import FadenstackAgent
 from fadenstack.agents.builder import AgentBuilder, AppDescription
-from fadenstack.agents.my_data import DataScope
+from fadenstack.agents.my_data import DataScope, MyDataOptions
 from fadenstack.agents.my_data_identities import list_identities
 from fadenstack.client.storage import paths, person_folders
 from fadenstack.client.storage.servers import server_key
@@ -188,6 +191,53 @@ async def test_once_what_was_set_aside_is_gone_no_app_tells_of_it() -> None:
     assert os.path.isfile(flag)  # noqa: ASYNC240 -- the flag stays with the person's data
     assert not desktop.earlier_data_set_aside
     assert not await shown_at_start(APP)
+
+
+async def export(agent: FadenstackAgent, scope: DataScope) -> zipfile.ZipFile:
+    buffer = io.BytesIO()
+    await agent.export_my_data(buffer, MyDataOptions(scope=scope))
+    return zipfile.ZipFile(io.BytesIO(buffer.getvalue()))
+
+
+def told_mark(folder: str, app: str) -> str:
+    return person_folders.told_file(person_folders.notice_file(folder), paths.safe_name(app))
+
+
+async def test_export_carries_the_owner_record_the_flag_and_the_apps_mark_at_its_time_and_says_what_each_means() -> None:
+    # Compliance (22 Dec): the id hash and the told marks are data about the person; an access export holds them, with times.
+    marked_folder()
+    desktop = await started("Desktop")
+    desktop.acknowledge_earlier_data_set_aside()
+    principal = desktop.profile.principal
+    assert principal is not None
+    folder = paths.user_folder(principal.user_id)
+    when = time.mktime((2026, 12, 22, 18, 30, 0, 0, 0, -1))
+    os.utime(told_mark(folder, "Desktop"), (when, when))
+
+    archive = await export(desktop, DataScope.ALL_APPS)
+
+    assert archive.read("owner.sha256").decode("ascii") == person_folders.sha256_hex(principal.user_id)
+    assert "notices/earlier-data-set-aside" in archive.namelist()
+    mark = archive.getinfo(f"notices/told/{paths.safe_name('Desktop')}/earlier-data-set-aside")
+    assert mark.date_time == (2026, 12, 22, 18, 30, 0)
+    readme = archive.read("README.txt").decode("utf-8")
+    assert "- owner.sha256: the SHA-256 of your user id." in readme
+    assert "notices/told/<app>/<notice>: that app showed you that notice" in readme
+    assert "not known to this version" not in readme
+
+
+async def test_this_apps_export_carries_its_own_mark_and_leaves_the_shared_files_and_the_other_apps_mark() -> None:
+    marked_folder()
+    assert await shown_at_start("Desktop", say_ok=True)
+    word = await started(APP)
+    word.acknowledge_earlier_data_set_aside()
+
+    names = (await export(word, DataScope.THIS_APP)).namelist()
+
+    assert f"notices/told/{paths.safe_name(APP)}/earlier-data-set-aside" in names
+    assert f"notices/told/{paths.safe_name('Desktop')}/earlier-data-set-aside" not in names
+    assert "owner.sha256" not in names  # shared: the export of all apps holds it
+    assert "notices/earlier-data-set-aside" not in names
 
 
 async def test_nothing_set_aside_means_no_notice() -> None:

@@ -84,7 +84,7 @@ from fadenstack.agents.store_support import TimeText, dotnet_json, failure_kind,
 from fadenstack.agents.transcript import TranscriptEntry
 from fadenstack.agents.user_data import StorePrincipal
 from fadenstack.client.logging import FadenstackLogger, write_log
-from fadenstack.client.storage import paths
+from fadenstack.client.storage import paths, person_folders
 from fadenstack.secrets import SecretProtectionError, default_protector, read_shared
 
 __all__ = [
@@ -587,7 +587,22 @@ def _kind_of(relative: str) -> str:
             return _COPY
         if relative == "provenance/policies.json":
             return _COPY  # the last marking rule each server gave, by server address and agent (0.3.4)
+    if relative == person_folders.OWNER_RECORD_NAME:
+        return _COPY  # the SHA-256 of the person's id (0.3.4)
+    if top == person_folders.NOTICE_PARTS[0] and _is_notice(parts):
+        return _COPY  # the earlier-data flags and each app's told marks (0.3.4)
     return _UNKNOWN
+
+
+_NOTICE_NAMES: Final = frozenset({person_folders.NOTICE_PARTS[1], person_folders.OTHER_ADDRESS_NOTICE_PARTS[1]})
+
+
+def _is_notice(parts: Sequence[str]) -> bool:
+    """`notices/<flag>`, or `notices/told/<app>/<flag>`: a flag that earlier data is on the device, or an app's mark that it told
+    the person."""
+    return (len(parts) == 2 and parts[1] in _NOTICE_NAMES) or (
+        len(parts) == 4 and parts[1] == person_folders.TOLD_FOLDER and parts[3] in _NOTICE_NAMES
+    )
 
 
 class _Zip:
@@ -595,8 +610,14 @@ class _Zip:
         self._zip = zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED)
         self._stamp = time.localtime()[:6]
 
-    def add(self, name: str, content: bytes) -> None:
-        info = zipfile.ZipInfo(name, date_time=self._stamp)
+    def add(self, name: str, content: bytes, written: float | None = None) -> None:
+        """`written`: the file's own time (seconds since the epoch), kept in the ZIP when a ZIP can hold it (1980 to 2107)."""
+        stamp = self._stamp
+        if written is not None:
+            local = time.localtime(written)[:6]
+            if 1980 <= local[0] <= 2107:
+                stamp = local
+        info = zipfile.ZipInfo(name, date_time=stamp)
         info.compress_type = zipfile.ZIP_DEFLATED
         self._zip.writestr(info, content)
 
@@ -745,6 +766,7 @@ class _PersonsFiles:
         if os.path.isfile(record):
             self.copy(zip_, record, "apps/" + os.path.basename(record))
         self.add_own_reasoning(zip_, os.path.join(folder, "preferences", "reasoning.json"), scope.plan.own_agents)
+        self.add_own_told_marks(zip_, folder, scope.app)
         for own in scope.plan.own_folders:
             if not os.path.isdir(os.path.join(folder, own)):
                 continue
@@ -752,6 +774,18 @@ class _PersonsFiles:
                 self.add_app_folder_files(zip_, folder, own)  # the person's settings the app keeps: exported as they are
             else:
                 self.app_folders[own.lower()] = own  # what this app's removal takes, but never exported
+
+    def add_own_told_marks(self, zip_: _Zip, folder: str, app: str) -> None:
+        """This app's marks that it told the person of earlier data (`notices/told/<app>/`); the flags and other apps' marks are
+        shared."""
+        parts = (person_folders.NOTICE_PARTS[0], person_folders.TOLD_FOLDER, paths.safe_name(app))
+        for flag in sorted(_NOTICE_NAMES):
+            relative = "/".join((*parts, flag))
+            steps = [os.path.join(folder, *(*parts, flag)[: i + 1]) for i in range(len(parts) + 1)]
+            if any(os.path.lexists(step) and _is_reparse(step) for step in steps):
+                self.left.append(relative)  # a link leads elsewhere: never followed
+            elif os.path.isfile(steps[-1]):
+                self.copy(zip_, steps[-1], relative)
 
     def add_own_reasoning(self, zip_: _Zip, reasoning: str, agents: Sequence[str]) -> None:
         """The agents' thinking levels from `reasoning`, without the other agents'."""
@@ -785,10 +819,11 @@ class _PersonsFiles:
     def copy(self, zip_: _Zip, path: str, relative: str) -> None:
         try:
             content = read_shared(path)
+            written: float | None = os.path.getmtime(path)
         except OSError:
             self.left.append(relative)
             return
-        zip_.add(relative, content)
+        zip_.add(relative, content, written)
         self.count += 1
         self.kinds.add(relative.split("/", maxsplit=1)[0])
 
@@ -1085,6 +1120,20 @@ def _readme_kinds(files: _PersonsFiles) -> list[str]:
             lines.append(
                 "- provenance/: the records of where your own AI's text went, as this device keeps them, and their log; "
                 "policies.json: the last marking rule each server gave, by server address and agent."
+            )
+        elif kind == person_folders.OWNER_RECORD_NAME:
+            lines.append("- owner.sha256: the SHA-256 of your user id. The SDK checks it so that no other id opens your folder.")
+        elif kind == person_folders.NOTICE_PARTS[0]:
+            lines.append(
+                os.linesep.join(
+                    [
+                        "- notices/: earlier-data-set-aside says that earlier data was set aside unopened; "
+                        "earlier-data-other-address says that data",
+                        "  for another address of your server is on this device. notices/told/<app>/<notice>: that app "
+                        "showed you that notice, or you",
+                        "  selected OK on it there. Each file's time in this ZIP is when it was written.",
+                    ]
+                )
             )
         else:
             lines.append(f"- {kind}/")

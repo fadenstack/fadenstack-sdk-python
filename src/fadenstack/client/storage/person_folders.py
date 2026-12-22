@@ -26,14 +26,15 @@ OWNER_RECORD_NAME: Final = "owner.sha256"
 """The file in a person's folder that holds the SHA-256 of the exact id (64 lowercase hex characters)."""
 
 NOTICE_PARTS: Final = ("notices", "earlier-data-set-aside")
-"""The empty file in a person's folder that says earlier data was set aside (the app shows a notice once and removes it)."""
+"""The empty file in a person's folder that says earlier data was set aside. It stays: each app tells the person until it has
+shown the notice itself (`told_file`), and the notice stops once nothing set aside is left."""
 
 _SERVER_FOLDER: Final = re.compile(rf"s\.([0-9a-f]{{{SERVER_KEY_LENGTH}}})\.(.+)", re.DOTALL)
 """A server person's folder name: `s.<key>.<name>`."""
 
 OTHER_ADDRESS_NOTICE_PARTS: Final = ("notices", "earlier-data-other-address")
 """The empty file in a server person's new folder that says earlier data of the same user id is kept for another server address
-(the app shows a notice once and removes it). It names nothing of that data."""
+(each app tells the person until it has shown the notice itself, `told_file`). It names nothing of that data."""
 
 OWN_AI_SEGMENT: Final = "standalone"
 """The folder of the own AI. No marker is ever written into it."""
