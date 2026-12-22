@@ -17,17 +17,33 @@ before 1.0, a minor version may break the API, and this file says where it does.
 - **Slow text handling on crafted input (affects `fadenstack-sdk` 0.3.2rc1 to 0.3.3).** Some text patterns took up to 28 seconds on
   50 KB of crafted text. This hit reading marked HTML and Markdown, removing tags and trimming text. These steps now
   run in one pass with the same results. Update.
+- **Characters that hide text could reach the AI (affects 0.3.2rc1 to 0.3.3).**
+  The list for fenced content missed variation selectors and other such characters. It now covers them. Attachment
+  titles, kinds, sources, references and content are now cleaned with it. A surrogate half without its pair now counts as hidden and is removed. Update.
 
 ### New
 
-- A folder that two ids may have shared is set aside as `users/aside.<UTC time>.<name>`. It is not opened or deleted.
-  The person starts with a fresh folder, and `earlier_data_set_aside` is true.
-- Your app should then tell the person, and call `acknowledge_earlier_data_set_aside()` afterwards.
+- Each server's data now has its own folders: `users/s.<server key>.<user id>`, keyed by `server_url`, not `api_url`.
+  This covers chats, "Allow always", thinking levels, app records and provenance. The own AI's folder is unchanged.
+- An earlier folder `users/<user id>` stays in use when all its app records name this server. If they name only other
+  servers, it is left untouched, and `earlier_data_other_address` is true.
+
+- Any other earlier folder is set aside unopened as `users/aside.<UTC time>.<id>`, and `earlier_data_set_aside` is true.
+  So is a folder that two ids may have shared. The person starts with a fresh folder.
+- Your app then tells the person and calls `earlier_data_shown()` after drawing the notices. Each app shows them until
+  the person says OK there, or until the data is gone.
+- On OK, call `acknowledge_earlier_data_set_aside()` or `acknowledge_earlier_data_other_address()`.
+- An app record now also keeps `gateway`. It counts as this server's when its `server` or `gateway` names it.
 
 ### Fixed
 
 - Answers the SDK reads whole are now limited to 32 MiB. A larger one raises `BodyTooLargeError`, a `FadenstackError`:
   "The server's answer was larger than the SDK accepts." MCP connections over HTTP are not covered.
+
+### Known limitations
+
+- An app without `api_url` keeps the person's folder only once an app with `api_url` has started on 0.3.4. Start that
+  app first.
 
 ## [0.3.3] - 2026-12-21
 

@@ -44,7 +44,7 @@ What the SDK writes, by folder (shown with `/`; Windows uses `\`):
       keys/provenance-signing.key
       provenance/records/<record id>.json
       provenance/placements.jsonl
-    <user>/                           each person a server names (governed mode)
+    s.<server key>.<user id>/         each person a server names (governed mode; an earlier folder keeps <user>/)
       sessions/<agent>/<session id>.jsonl
       approvals/<agent>.json
       approvals/approvals-seal.key
@@ -73,7 +73,7 @@ What the SDK writes, by folder (shown with `/`; Windows uses `\`):
 `users/<user>/` holds what belongs to one person, so two people who use one OS account never see each other's chats:
 
 - **Standalone** (`use_endpoint`, `use_chat_streamer`): `users/standalone/`, apart from any governed person's. A server's user id that looks like `standalone` gets a folder of its own; see "Folder names" below.
-- **Governed:** the user id the server names in the agent's profile (`AgentProfile.principal.user_id`). Each exact id has a folder of its own; see "Folder names" below.
+- **Governed:** the user id the server names in the agent's profile (`AgentProfile.principal.user_id`). Each exact id has a folder of its own; see "Folder names" below. From [[version]] the folder is `users/s.<server key>.<user id>/`; see "Kept apart by server" below.
 - **A server that names no user:** `sessions`, `approvals` and `preferences` directly in the data folder, shared, as an older SDK kept them.
 
 | In the folder | What it holds | How it is protected | How long it is kept | Export and delete |
@@ -114,20 +114,45 @@ A server's user id `standalone`, in any letter case, gets `governed:` in front o
 file systems fold, such as a long s. Exactly `standalone` then gets `users/governed.standalone/`. Any other such id gets
 `users/governed.h.<20 hex>.<name>/`. Either way, the folder is not the own AI's.
 
-### Earlier data set aside ([[version]])
+### Kept apart by server ([[version]])
 
-Before [[version]], two ids could share one folder on Windows and macOS. That happened when they differed only in letter
-case, or in a character the safe name replaces (such as `.` against `_`). On Windows, a server could
-also pick a short name such as `STANDA~1` as user id, whose folder was the own AI's. The own AI's folder is not set aside. Such an id now
-gets a folder of its own.
+A person on a server has the folder `users/s.<server key>.<name>/`. `<name>` is the server's user id, named as in
+"Folder names" above. The server key is the first 24 hex characters of the SHA-256 of the server's gateway address
+(`server_url`). The API address (`api_url`) does not change it. So each server's chats, "Allow always", thinking levels,
+app records, provenance records and key are kept apart. The own AI's folder, `users/standalone/`, is unchanged.
 
-Now a folder that two ids may have shared is set aside. The SDK renames the whole folder to
-`users/aside.<UTC time>.<name>`. It does not open or delete it. The person starts with a fresh folder.
+An app record counts as this server's when its `server` or its `gateway` names it. So an app without `api_url` keeps the
+person's folder once an app with `api_url` has started on [[version]]. That app must start first.
 
-`earlier_data_set_aside` is then true. The SDK shows nothing by itself and writes no log line. Your app reads
-`earlier_data_set_aside` after start and tells the person. It then calls `acknowledge_earlier_data_set_aside()`.
+### Earlier data ([[version]])
 
-The set-aside folder is in the data folder's `users` folder, and its name starts with `aside.`.
+Before [[version]], a person on a server had the folder `users/<user id>/`. Two ids could also share one folder on
+Windows and macOS. That happened when they differed only in letter case, or in a character the safe name replaces (such
+as `.` against `_`).
+
+At the first start on [[version]], the SDK reads the app records in the earlier folder (`apps/<app>.json`):
+
+- **All name this server:** the person goes on using it under its old name, so an app on an earlier SDK finds it too.
+- **They name only other servers:** the folder is left untouched, and `earlier_data_other_address` is true. So is a
+  folder of the same id under another server key.
+- **Anything else:** the SDK renames the whole folder to `users/aside.<UTC time>.<id>/`, unopened, and
+  `earlier_data_set_aside` is true. The person starts with a fresh folder.
+
+"Anything else" means no record, a record without a server, records of this and another server, or a folder marked as
+shared by two ids. An earlier id that starts with `s.` is never kept. Once a folder with the `s.` name exists, that one
+wins at the next start.
+
+### Telling the person ([[version]])
+
+The SDK shows nothing by itself. Your app reads `earlier_data_set_aside` and `earlier_data_other_address` after start
+and tells the person. Right after it has drawn the notices, it calls `earlier_data_shown()`. That records, for this app
+only, that they were shown. A new start of this app then shows a notice only for data found since. Other apps
+still show theirs. A notice stops once its data is gone.
+
+When the person says OK, call `acknowledge_earlier_data_set_aside()` or `acknowledge_earlier_data_other_address()`.
+Acknowledging also counts as shown. Both kinds of earlier data stay until the person removes them with "Remove my data"
+(see "The other identities of this OS account" below). The set-aside folder is in the data folder's `users` folder, and
+its name starts with `aside.`.
 
 ## Shared by the OS user
 
@@ -184,7 +209,7 @@ This follows OWASP ASVS 5.0 V14 (data protection): the person can see what a rem
 One OS account may hold more than one identity: the person's own AI (`users/standalone/`) and one or more accounts on servers, each in a folder of its own (`users/<id>/`). A removal takes only the identity in use, so the others' chats would stay. Both confirmations should list the **other identities with data in the scope** (`DataScope.THIS_APP`: those where this app ran or its agent has data; `DataScope.ALL_APPS`: every folder with anything in it), and the person ticks the ones whose data goes too. **None is ticked**: the device cannot tell whether another identity is the same person, and nothing of it goes without its tick.
 
 - **Listed** (`await agent.my_data_identities(scope)`): the folders below `users/`, never the identity in use, never a link (a reparse point), never an empty folder. Each `MyDataIdentity` says `is_own_ai`, `server` (from this app's record there; `None` for the own AI and for data from before the address was recorded), `chats` (the sessions of this app's agents, or of every agent for `ALL_APPS`, counted as files; nothing is decrypted), `last_seen` (this app's record, else the folder's last write), `agents` (this app's agents its records name and those with data there) and `shares_sign_in_with_current` (below). The own AI comes first, then the newest used first.
-- **Names, never ids:** say "Your own AI", the server's host (and port, when not the default) or "An earlier server connection" (no address was recorded), with the number of chats and when it was last used, in the person's regional format. A `MyDataIdentity` exposes no folder name or user id: the folder stays inside the SDK, and only an identity the SDK listed can be passed back. The app record keeps `server` (`apps/<app>.json`): the address the agent's sign-in is kept under; none for the own AI.
+- **Names, never ids:** say "Your own AI", the server's host (and port, when not the default) or "An earlier server connection" (no address was recorded), with the number of chats and when it was last used, in the person's regional format. A `MyDataIdentity` exposes no folder name or user id: the folder stays inside the SDK, and only an identity the SDK listed can be passed back. The app record keeps `server` (`apps/<app>.json`): the address the agent's sign-in is kept under; none for the own AI. From [[version]] it also keeps `gateway`, the server's gateway address (`server_url`).
 - **Removed** (`await agent.delete_my_data(MyDataOptions(scope=scope, also_for=ticked))`): each identity must be one a **fresh listing** in the same scope still holds, never the identity in use, or the call raises a `ValueError` (a `TypeError` for an object that is not a `MyDataIdentity`) before anything is deleted. Then the same scope's data of each goes as for the identity in use: `ALL_APPS`, its whole folder; `THIS_APP`, the same plan from its own records (its agents' sessions, "Allow always", thinking levels and its record; the shared data and the folder only when no other app uses them there). The folder is checked again just before it goes (its name, that it exists, that it is no link). The result says `DataDeletion.other_identities_removed`.
 - **What stays:** every identity that was not ticked; another app's data of a ticked identity (`THIS_APP`); what the server keeps; a kept sign-in (below).
 - **Hosts:** `AgentBuilder.use_host_data_removal(...)` is told the scope and `removal.other_identities` (empty for a plain removal), so a host that keeps something per identity removes it too. A sign-in kept in a token store is the host's: `forget_sign_in(store, server, agent)` (`fadenstack.client`) deletes the device's copy under the key the provider keeps it under (the server ends a sign-in when it expires), for each of the identity's `agents`. A kept sign-in is keyed by server and agent, not by person, so an identity on the server in use is marked `shares_sign_in_with_current`: skip its sign-ins, or the person is signed out of the identity in use. `use_host_data_removal` and `use_host_data` replace each other; the last call wins.
