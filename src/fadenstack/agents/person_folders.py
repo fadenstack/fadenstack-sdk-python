@@ -23,6 +23,7 @@ import sys
 from collections.abc import Iterable
 from typing import Final, NamedTuple
 
+from fadenstack.agents import chat_removals
 from fadenstack.client.storage import paths
 
 __all__ = ["MAX_NAMES", "Removal", "check", "is_valid", "remove", "remove_whole", "valid"]
@@ -128,6 +129,7 @@ def remove_whole(person_folder: str, app_folders: Iterable[str]) -> Removal:
     `RemoveWhole`."""
     if not os.path.isdir(person_folder):
         return Removal(0, 0)
+    chat_removals.removing(person_folder, None)
     names = valid(app_folders)
     left = remove(person_folder, names).left
     if left == 0:

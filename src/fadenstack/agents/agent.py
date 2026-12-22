@@ -329,6 +329,7 @@ class FadenstackAgent:
         self._starting = asyncio.Lock()
         # The stores the host did not pass: in the signed-in user's own folder (`user_data_folder`).
         self._sessions: SessionStore | None = None
+        self._chats_folder: str | None = None
         self._approval_store: ApprovalStore | None = None
         self._stores_for: str | None = None
         self._reasoning_store: ReasoningStore | None = None
@@ -1094,11 +1095,14 @@ class FadenstackAgent:
         else:
             self._reasoning_store = FileReasoningStore(folder("preferences"))
         self._retention_store = MemoryChatRetentionStore() if host_has_both else FileChatRetentionStore(folder("preferences"))
+        self._chats_folder = None
         if settings.sessions is None:
             # A transcript is personal data: it goes to disk only encrypted.
             if (protector if protector is not None else default_protector()).encrypts:
+                sessions = folder("sessions")
+                self._chats_folder = os.path.dirname(sessions)
                 self._sessions = FileSessionStore(
-                    folder("sessions"),
+                    sessions,
                     protector,
                     None,
                     settings.logger,
@@ -1187,6 +1191,13 @@ class FadenstackAgent:
                 with contextlib.suppress(Exception):
                     await protected(picks.set(self.slug, level))
         return self.reasoning
+
+    @property
+    def chats_folder(self) -> str | None:
+        """Internal. The folder whose removal takes this agent's chats (`chat_removals`): the person's folder, or the data root
+        from a server that names no user. None with a store the host passed or one in memory: a removal leaves it. .NET:
+        `ChatsFolder`."""
+        return self._chats_folder
 
     @property
     def session_store(self) -> SessionStore:
@@ -1638,8 +1649,8 @@ class FadenstackAgent:
         Afterwards the stores start empty. It does not sign out (that is the host's call). It leaves stores the host passed to
         their owner -- they may hold other people's data -- but says so in the result, so a host never believes a person's data
         gone that its own store still keeps. What the server keeps is for its operator to erase. `options.also_for` names other
-        identities (from `my_data_identities`) whose data in the same scope goes too. .NET: `DeleteMyDataAsync`. TypeScript:
-        `deleteMyData`."""
+        identities (from `my_data_identities`) whose data in the same scope goes too. An answer still running at the removal goes
+        on on the screen, but it does not write its chat again. .NET: `DeleteMyDataAsync`. TypeScript: `deleteMyData`."""
         scope = options.scope if options is not None else DataScope.THIS_APP
         also_for = options.also_for if options is not None else ()
         await self.start()

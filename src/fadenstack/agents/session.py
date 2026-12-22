@@ -64,6 +64,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import TYPE_CHECKING, Final, TypeVar, cast
 
+from fadenstack.agents import chat_removals
 from fadenstack.agents.approval_store import StoredApproval, approval_covers
 from fadenstack.agents.approvals import (
     DENY_ALL_APPROVALS,
@@ -579,6 +580,25 @@ class ChatSession:
         self._before_bypass: ToolMode | None = None
         self.read_back_denied = False
         self.read_back_reached = False
+        # How often the person's chats had been removed when this chat was opened, when it last started over, and when each
+        # turn since then began (`chat_removals`).
+        self._removals_at_open = self._removals()
+        self._removals_seen = self._removals_at_open
+        self._removals_at_turn: dict[str, int] = {}
+
+    def _removals(self) -> int:
+        return chat_removals.count(self.agent.chats_folder, self.agent.slug)
+
+    def _start_over_after_removal(self) -> None:
+        """After "Remove my data" took the chat, its next turn starts it over: what was removed does not go to the model again,
+        "for this chat" is forgotten, and what is kept from here on is a chat of its own (GDPR Art. 17). .NET:
+        `StartOverAfterRemoval`."""
+        removals = self._removals()
+        if removals == self._removals_seen:
+            return
+        self._removals_seen = removals
+        self._entries.clear()
+        self._approved_for_session.clear()
 
     @property
     def effective_tool_mode(self) -> ToolMode:
@@ -1031,9 +1051,15 @@ class ChatSession:
                 self._running = False
 
     def _access_of(self, stop: _Stop) -> _SessionAccess:
-        """What one turn may do to this session: its transcript writes run to their end whatever the turn's task meets."""
+        """What one turn may do to this session: its transcript writes run to their end whatever the turn's task meets. Called
+        as the turn begins: a chat that was removed since starts over, and the turn's lines are kept only while no removal
+        follows."""
+        self._start_over_after_removal()
+        began = self._removals()
 
         async def append(type: str, turn_id: str | None, data: Data, status: str | None) -> None:
+            if turn_id is not None:
+                self._removals_at_turn.setdefault(turn_id, began)
             await self._append(type, turn_id, data, status, stop)
 
         return _SessionAccess(append=append, approved=self._approved_for_session)
@@ -1094,7 +1120,17 @@ class ChatSession:
         await _protected(stop, self._write(entry))
 
     async def _write(self, entry: TranscriptEntry) -> None:
-        await self.agent.session_store.append(self.agent.slug, self.id, entry)
+        # A turn that began before "Remove my data" took the chats is not recorded any more: its question and answer belong to
+        # what the person removed. Nor is an entry without a turn until the chat has started over, or one for a turn from
+        # before it was opened (OWASP ASVS 5.0 V14.2.7).
+        turn = entry.turn_id
+        began = self._removals_seen if turn is None else self._removals_at_turn.get(turn, self._removals_at_open)
+        await chat_removals.write(
+            self.agent.chats_folder,
+            self.agent.slug,
+            began,
+            lambda: self.agent.session_store.append(self.agent.slug, self.id, entry),
+        )
         self._entries.append(entry)
 
 

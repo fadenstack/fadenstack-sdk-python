@@ -28,6 +28,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Protocol, cast
 from urllib.parse import urlsplit
 
+from fadenstack.agents import chat_removals
 from fadenstack.agents import person_folders as person_folders_of
 from fadenstack.agents.approval_store import FileApprovalStore
 from fadenstack.agents.store_support import dotnet_json, dotnet_time, parse_instant
@@ -628,6 +629,7 @@ def remove_app_data(person_folder: str, this_app: str, plan: MyDataPlan) -> tupl
     (a file in use) is counted as left and the rest still goes. .NET: `MyDataApps.Remove`."""
     if plan.shared_goes:
         return person_folders_of.remove_whole(person_folder, plan.all_folders)
+    chat_removals.removing(person_folder, plan.own_agents)
     removed, left = person_folders_of.remove(person_folder, plan.own_folders)
     for agent in plan.own_agents:
         safe = paths.safe_name(agent)

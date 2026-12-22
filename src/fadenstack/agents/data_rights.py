@@ -54,6 +54,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import IO, Final, cast
 
+from fadenstack.agents import chat_removals
 from fadenstack.agents import person_folders as person_folders_of
 from fadenstack.agents.approval_store import ApprovalStore, StoredApproval
 from fadenstack.agents.audit import AuditExportFormat, AuditLog, AuditVerification, audit_iso
@@ -1046,6 +1047,7 @@ def delete_sdk_data(
         plan: MyDataPlan | None = None
         if scope is DataScope.THIS_APP:
             if user_id is None:
+                chat_removals.removing(paths.data_root(), [slug])
                 safe = paths.safe_name(slug)
                 sessions = os.path.join(paths.data_root(), "sessions", safe)
                 approvals = os.path.join(paths.data_root(), "approvals", safe + ".json")
@@ -1061,6 +1063,7 @@ def delete_sdk_data(
                 plan = plan_removal(folder, app_name, slug, person_folders)
                 removed, left = remove_app_data(folder, app_name, plan)
         elif user_id is None:
+            chat_removals.removing(paths.data_root(), None)
             shared = [os.path.join(paths.data_root(), name) for name in ("sessions", "approvals", "preferences", "audit")]
             removed = sum(1 for path in shared if paths.delete_under_data(path))
         else:
