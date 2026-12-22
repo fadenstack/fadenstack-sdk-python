@@ -15,7 +15,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Final, Literal
 
-from fadenstack.client.storage.servers import server_key_or_none
+from fadenstack.client.storage.servers import SERVER_KEY_LENGTH, server_key_or_none
 from fadenstack.secrets import owner_only, write_owner_only
 
 SHARED_MARKER_NAME: Final = "shared-folder.marker"
@@ -26,6 +26,13 @@ OWNER_RECORD_NAME: Final = "owner.sha256"
 
 NOTICE_PARTS: Final = ("notices", "earlier-data-set-aside")
 """The empty file in a person's folder that says earlier data was set aside (the app shows a notice once and removes it)."""
+
+_SERVER_FOLDER: Final = re.compile(rf"s\.([0-9a-f]{{{SERVER_KEY_LENGTH}}})\.(.+)", re.DOTALL)
+"""A server person's folder name: `s.<key>.<name>`."""
+
+OTHER_SERVER_NOTICE_PARTS: Final = ("notices", "earlier-data-other-server")
+"""The empty file in a server person's new folder that says earlier data of the same user id is kept for another server address
+(the app shows a notice once and removes it). It names nothing of that data."""
 
 OWN_AI_SEGMENT: Final = "standalone"
 """The folder of the own AI. No marker is ever written into it."""
@@ -64,6 +71,11 @@ def reset_for_tests() -> None:
     with _lock:
         _done.clear()
         _resolved.clear()
+
+
+def other_server_notice_file(person_folder: str) -> str:
+    """The path of the flag that earlier data of the same user id is kept for another server address."""
+    return os.path.join(person_folder, *OTHER_SERVER_NOTICE_PARTS)
 
 
 def notice_file(person_folder: str) -> str:
@@ -106,7 +118,9 @@ def _is_link(folder: str) -> bool:
         return True
 
 
-def _run(users: str, user_id: str, segment: str, legacy_segment: str, plain: bool, *, notice: bool = False) -> None:
+def _run(
+    users: str, user_id: str, segment: str, legacy_segment: str, plain: bool, *, notice: bool = False, other_server: bool = False
+) -> None:
     folder = os.path.join(users, segment)
     if not plain and not os.path.isdir(folder):
         legacy = os.path.join(users, legacy_segment)
@@ -124,8 +138,7 @@ def _run(users: str, user_id: str, segment: str, legacy_segment: str, plain: boo
             notice = True
     os.makedirs(folder, exist_ok=True)
     owner_only(folder, directory=True)
-    if notice:
-        flag = notice_file(folder)
+    for flag in ([notice_file(folder)] if notice else []) + ([other_server_notice_file(folder)] if other_server else []):
         os.makedirs(os.path.dirname(flag), exist_ok=True)
         owner_only(os.path.dirname(flag), directory=True)
         write_owner_only(flag, b"")
@@ -252,9 +265,41 @@ def prepare_server_person(
         if server_folder(users, new, earlier, key, owner) == earlier:
             _run(users, governed_id, earlier, legacy_segment, plain)
             return
-        notice = False
-        # A marked one too: no server person has its name any more, so only this keeps it offered in "Remove my data".
-        if not os.path.isdir(os.path.join(users, new)) and classify_earlier(users, earlier, key, owner) in ("aside", "marked"):
-            _set_aside(users, os.path.join(users, earlier), earlier)
-            notice = True
-        _run(users, user_id, new, legacy_segment, plain, notice=notice)
+        notice = other_server = False
+        if not os.path.isdir(os.path.join(users, new)):
+            kind = classify_earlier(users, earlier, key, owner)
+            # A marked one too: no server person has its name any more, so only this keeps it offered in "Remove my data".
+            if kind in ("aside", "marked"):
+                _set_aside(users, os.path.join(users, earlier), earlier)
+                notice = True
+            # Earlier data of this user id that another server address keeps: the person is told it is there, nothing of it.
+            other_server = kind == "theirs" or _another_servers_folder(users, new, key)
+        _run(users, user_id, new, legacy_segment, plain, notice=notice, other_server=other_server)
+
+
+def _another_servers_folder(users: str, new: str, key: str) -> bool:
+    """Whether `users` holds the folder of the same name for another server key (`s.<other key>.<same name>`) that is a
+    directory and not a link or other reparse point."""
+    name = new[len(f"s.{key}.") :]
+    try:
+        with os.scandir(users) as scanned:
+            entries = [(entry.name, entry.path) for entry in scanned if entry.is_dir(follow_symlinks=False)]
+    except OSError:  # no folder yet, or it cannot be read: nothing to tell
+        return False
+    for entry_name, path in entries:
+        found = _SERVER_FOLDER.fullmatch(entry_name)
+        if found is not None and found.group(1) != key and found.group(2) == name and not _is_link(path):
+            return True
+    return False
+    for entry in entries:
+        if True:
+            found = _SERVER_FOLDER.fullmatch(entry.name)
+            if (
+                found is not None
+                and found.group(1) != key
+                and found.group(2) == name
+                and entry.is_dir(follow_symlinks=False)
+                and not _is_link(entry.path)
+            ):
+                return True
+    return False

@@ -219,3 +219,71 @@ def test_an_earlier_folder_that_is_a_link_is_never_kept(tmp_path: Path) -> None:
     mine = paths.user(paths.server_user_id(A, "user-1"))
     assert os.path.basename(mine) == f"s.{server_key(A)}.user-1"
     assert os.path.islink(users("user-1"))
+
+
+def other_server_flag(folder: str) -> bool:
+    return os.path.isfile(person_folders.other_server_notice_file(folder))
+
+
+def test_earlier_data_another_server_alone_recorded_raises_the_other_server_flag_and_stays_untouched() -> None:
+    folder = earlier("user-1", B)
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    assert other_server_flag(mine)
+    assert not os.path.isfile(person_folders.notice_file(mine))  # nothing was set aside
+    assert os.path.isfile(os.path.join(folder, "sessions", "docs", "s1.jsonl"))
+    assert Path(person_folders.other_server_notice_file(mine)).read_bytes() == b""  # it names nothing of that data
+
+
+def test_the_same_id_in_another_servers_folder_raises_the_other_server_flag() -> None:
+    os.makedirs(users(f"s.{server_key(B)}.user-1", "sessions"))
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    assert other_server_flag(mine)
+    assert not os.path.isfile(person_folders.notice_file(mine))
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        f"s.{server_key(B)}.user-2",
+        f"s.{server_key(B)}.user-10",
+        f"s.{server_key(B)[:-1]}.user-1",
+        "s.not-a-key-at-all-here.user-1",
+    ],
+    ids=["another id", "a longer id", "a short key", "no key"],
+)
+def test_only_the_same_name_under_another_key_counts(other: str) -> None:
+    os.makedirs(users(other, "sessions"))
+    assert not other_server_flag(paths.user(paths.server_user_id(A, "user-1")))
+
+
+@pytest.mark.parametrize(
+    "setup",
+    ["nothing", "kept", "mixed"],
+)
+def test_no_other_server_flag_without_another_servers_data(setup: str) -> None:
+    if setup == "kept":
+        earlier("user-1", A)
+    elif setup == "mixed":
+        earlier("user-1", A, B)  # set aside, with its own notice
+    folder = paths.user(paths.server_user_id(A, "user-1"))
+    assert not other_server_flag(folder)
+
+
+def test_the_other_server_flag_is_raised_once_before_the_new_folder_exists() -> None:
+    earlier("user-1", B)
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    os.remove(person_folders.other_server_notice_file(mine))  # the app showed it
+    person_folders.reset_for_tests()  # a new process
+    assert not other_server_flag(paths.user(paths.server_user_id(A, "user-1")))
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symbolic links here")
+def test_another_servers_folder_that_is_a_link_does_not_count(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    (target / "sessions").mkdir(parents=True)
+    os.makedirs(users(), exist_ok=True)
+    try:
+        os.symlink(target, users(f"s.{server_key(B)}.user-1"), target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    assert not other_server_flag(paths.user(paths.server_user_id(A, "user-1")))
