@@ -352,6 +352,10 @@ def preview(text: str, tool: str | None, call_id: str) -> str:
     file's preview showed only the wrapper, the id, name and grant, and none of the document). .NET: `Preview`."""
     fence = _own_fence(text)
     shown, field = _fenced_source(fence) if fence is not None else _preview_source(text)
+    if fence is None:
+        # Unfenced too (a host's result): a JSON text is decoded here, and an escape such as \u200B spells a hidden character
+        # the raw result did not hold (Compliance's blind review, 22 Dec).
+        shown = clean_untrusted(shown)
     # PARITY: TypeScript cuts at 800 UTF-16 units and drops a half of a pair left at the cut; this cuts at 800 code points, so
     # an emoji at the edge stays here and goes there.
     first = shown[:PREVIEW_LENGTH]

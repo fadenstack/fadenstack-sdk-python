@@ -484,6 +484,21 @@ def test_previews_a_fenced_json_result_by_its_longest_text_cleaned_inside_the_sa
     assert "\u202e" not in shown.lower()
 
 
+def test_never_decodes_an_escape_in_a_hosts_json_result_into_a_hidden_character() -> None:
+    # Compliance's blind review (22 Dec): json.dumps keeps non-ASCII as escapes, so a host's result holds them as text; the
+    # preview decodes the longest string, and the escapes became tag and zero-width characters.
+    text = '{"id":7,"content":"\\uDB40\\uDC49\\uDB40\\uDC47\\u200Bok\\uFE0F\\u2060\\uD800 ' + "i" * 900 + '"}'
+    assert "\u200b" not in text
+    shown = preview(text, "read_document", "call1")
+    assert f'It is JSON; its "content" text begins: "ok {"i" * 797}"' in shown
+    assert not any(c in "\u200b\ufe0f\u2060" or 0xD800 <= ord(c) <= 0xDFFF or 0xE0000 <= ord(c) <= 0xE007F for c in shown)
+
+
+def test_cleans_the_preview_of_a_hosts_plain_result_too() -> None:
+    shown = preview("a\u200bb\ufe0fc " + "p" * 9_000, "read", "c1")
+    assert f'It begins: "abc {"p" * 796}"' in shown
+
+
 def test_previews_the_body_itself_where_the_decoded_json_spells_the_tag() -> None:
     body = '{"t":"\\u0061b' + "z" * 300 + '"}'  # decodes to "ab...", the tag
     text = fenced(body, "mcp-result", "ab")
