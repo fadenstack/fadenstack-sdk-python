@@ -21,6 +21,7 @@ import pytest
 
 from fadenstack.client import storage
 from fadenstack.client.storage import Os, Roots, SpecialFolder
+from fadenstack.client.storage.paths import user_segment
 
 
 @pytest.fixture(autouse=True)
@@ -111,8 +112,8 @@ def test_a_user_and_the_logs_get_their_own_sanitised_folders(tmp_path: Path) -> 
     temporary = str(tmp_path)
     storage.set_root_for_tests(temporary)
     sessions = storage.user("../u:1", "sessions")
-    assert sessions == os.path.join(temporary, "data", "users", storage.paths.user_segment("../u:1"), "sessions")
-    assert storage.paths.user_segment("../u:1").endswith(".___u_1")
+    assert sessions == os.path.join(temporary, "data", "users", user_segment("../u:1"), "sessions")
+    assert user_segment("../u:1").endswith(".___u_1")
     assert os.path.isdir(sessions)
     assert storage.user("u-2", "sessions") != storage.user("u-1", "sessions")
 
@@ -193,7 +194,7 @@ def test_a_governed_user_named_standalone_does_not_share_the_standalone_folder(u
     storage.set_root_for_tests(str(tmp_path))
     governed = storage.governed_user_id(user_id)
     assert governed == "governed:" + user_id
-    assert os.path.basename(storage.user_folder(governed)) == storage.paths.user_segment(governed)
+    assert os.path.basename(storage.user_folder(governed)) == user_segment(governed)
     assert storage.user_folder(governed) != storage.user_folder(storage.STANDALONE_USER_ID)
 
 
@@ -201,7 +202,7 @@ def test_an_id_that_starts_with_the_marker_gets_its_own_folder_and_other_ids_sta
     storage.set_root_for_tests(str(tmp_path))
     assert storage.governed_user_id("u-1") == "u-1"
     governed = storage.governed_user_id("governed:standalone")
-    assert os.path.basename(storage.user_folder(governed)) == storage.paths.user_segment(governed)
+    assert os.path.basename(storage.user_folder(governed)) == user_segment(governed)
     assert os.path.basename(storage.user_folder(governed)).startswith("governed.h.")
     assert os.path.basename(storage.user_folder("governed:standalone")) == "governed.standalone"
 
