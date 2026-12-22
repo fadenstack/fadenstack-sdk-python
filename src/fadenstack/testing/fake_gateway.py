@@ -613,6 +613,7 @@ class FakeGateway:
         """The receipts chat answers carried, in order."""
         self._provenance_down = provenance.down if provenance is not None else False
         self._provenance_off = False
+        self._provenance_policy_down = False
         listed = list(agents) if agents is not None else [FakeAgent(slug="test-agent")]
         self._agents: dict[str, FakeAgent] = {}
         for i, a in enumerate(listed):
@@ -674,6 +675,10 @@ class FakeGateway:
     def set_provenance_down(self, down: bool) -> None:
         """Stops or starts the provenance module's service (`provenance.down`)."""
         self._provenance_down = down
+
+    def set_provenance_policy_down(self, down: bool) -> None:
+        """Only the provenance policy route fails (503): records are still signed. TypeScript: `setProvenancePolicyDown`."""
+        self._provenance_policy_down = down
 
     def set_provenance_off(self, off: bool) -> None:
         """Switches marking off as an administrator does: the provenance routes answer 503 `provenance_off`, as the gateway does.
@@ -1083,6 +1088,8 @@ class FakeGateway:
         unavailable = self._provenance_unavailable()
         if unavailable is not None:
             return unavailable
+        if method == "GET" and route == "policy" and self._provenance_policy_down:
+            return _openai_error(503, "The provenance service is not available.", "provenance_unavailable", "server_error")
         if method == "GET" and route == "policy":
             policy: Wire = DEFAULT_PROVENANCE_POLICY.model_dump(mode="json")
             if self._provenance is not None and self._provenance.policy is not None:

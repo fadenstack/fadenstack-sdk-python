@@ -1631,10 +1631,8 @@ class FadenstackAgent:
             if plan is None or plan.shared_goes:
                 self._retention_pick = None
 
-        # TypeScript hands the signal to `start` and the host's own removal only: once the SDK's data goes, the rest (the picks,
-        # the other identities, the logs, the host's data) goes with it, so a cancel cannot leave half an erasure.
-        return await protected(
-            delete_my_data(
+        async def remove() -> DataDeletion:
+            deletion = await delete_my_data(
                 scope,
                 also_for,
                 user_id=principal.user_id if principal is not None else None,
@@ -1648,7 +1646,18 @@ class FadenstackAgent:
                 logger=settings.logger,
                 on_plan=forget_picks,
             )
-        )
+            # What modules keep of the person in memory goes too (`add_my_data_removal`); one that fails stops none.
+            for forget in settings.my_data_removals:
+                with contextlib.suppress(Exception):
+                    result = forget(scope)
+                    if result is not None:
+                        await result
+            return deletion
+
+        # TypeScript hands the signal to `start` and the host's own removal only: once the SDK's data goes, the rest (the picks,
+        # the other identities, the logs, the host's data, what modules keep) goes with it, so a cancel cannot leave half an
+        # erasure.
+        return await protected(remove())
 
     def offer(self, mode: ToolMode, session: ChatSession | None = None) -> list[ToolDefinition]:
         """The tools a mode offers the model in `session` (when given): the mode's, and those the tool's scope offers; a tool that

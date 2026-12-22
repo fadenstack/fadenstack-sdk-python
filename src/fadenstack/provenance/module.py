@@ -16,6 +16,7 @@ by cancelling its task; a policy read or a copy that fails is as TypeScript's.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
@@ -44,7 +45,6 @@ from fadenstack.client import (
     EditKind,
     EndpointMarking,
     EndpointServer,
-    FadenstackApiError,
     PlacementReport,
     ProvenancePolicy,
     ReceiptNote,
@@ -53,6 +53,7 @@ from fadenstack.client.chat import EndpointMarkingUpdate, ReceiptUpdate, ToolCal
 from fadenstack.client.provenance.contract import SystemInfo
 from fadenstack.provenance.backend import ServerBackend
 from fadenstack.provenance.content import is_code, is_label, length_class, tokens_of
+from fadenstack.provenance.kept_policies import FileKeptPolicies, KeptPolicies, MemoryKeptPolicies, policy_server_key
 from fadenstack.provenance.local_backend import LocalProvenanceBackend, LocalProvenanceOptions
 from fadenstack.provenance.markers.html_attribute import HtmlAttributeMarker
 from fadenstack.provenance.markers.http_header import HttpHeaderMarker
@@ -70,6 +71,7 @@ from fadenstack.provenance.pipeline import (
     ProvenanceEntryTypes,
     ProvenanceRefusedError,
     ProvenanceUnmarkedError,
+    marking_switched_off,
     place_content,
 )
 from fadenstack.provenance.policy import tighten_policy
@@ -160,6 +162,7 @@ def provenance_module(
     backend: ProvenanceBackend | None = None,
     local_backend: LocalProvenanceOptions | None = None,
     policy: ProvenancePolicy | None = None,
+    kept_policies: KeptPolicies | None = None,
     development: bool = False,
     tokenizer: Callable[[str], int] | None = None,
     strings: MarkStringsOption | None = None,
@@ -174,7 +177,10 @@ def provenance_module(
     agent's server, or the device for an agent without one (a standalone agent: `LocalProvenanceBackend`). `local_backend`: how
     the device's own backend works for an agent without a server: the time-stamp authority, or none; the log's size. The
     machine policy may switch time-stamping off. .NET: `UseLocalBackend`. `policy`: local policy: it can only tighten the
-    server's (refuse, a lower threshold, fewer exempt kinds, a label). `development`: a tool that declares content (`output`) and
+    server's (refuse, a lower threshold, fewer exempt kinds, a label). `kept_policies`: where the last marking rule each server
+    gave is kept, for when it cannot be read (056); by default a file in the signed-in person's folder, or memory for a server
+    that names no person; a store given here is the host's: "Remove my data" calls its `clear()` where it has one. 0.3.4.
+    TypeScript: `keptPolicies`. `development`: a tool that declares content (`output`) and
     does not place it through `place()` fails, instead of only being recorded; off by default (a marker that raises is recorded,
     `failed: <error>`, in either mode). `tokenizer`: counts a text's tokens for the short-text threshold; four characters a token
     without one. `strings`: the texts the built-in markers write (the HTML title, the visible label), in the user's language."""
@@ -187,6 +193,7 @@ def provenance_module(
             backend=backend,
             local_backend=local_backend,
             policy=policy,
+            kept_policies=kept_policies,
             development=development,
             tokenizer=tokenizer,
             strings=strings,
@@ -203,6 +210,7 @@ class _Options:
     backend: ProvenanceBackend | None
     local_backend: LocalProvenanceOptions | None
     policy: ProvenancePolicy | None
+    kept_policies: KeptPolicies | None
     development: bool
     tokenizer: Callable[[str], int] | None
     strings: MarkStringsOption | None
@@ -220,6 +228,8 @@ class _ProvenanceModule:
         builder.add_tool_stage(StageOrder.PROVENANCE, _CheckingStage())
         builder.add_tool_service(PROVENANCE, lambda call: _CallProvenance(state, call))
         builder.use_answer_copy_marker(lambda host: _CopyMarker(state, host))
+        # "Remove my data" took the person's kept rules with their folder: what the module holds of them in memory goes too.
+        builder.add_my_data_removal(lambda _scope: state.forget())
 
 
 _POLICY_TTL: Final = 5 * 60.0
@@ -263,10 +273,57 @@ class _ModuleState:
         """The rule could not be read, and none was kept for this server: the contract's defaults apply, with the signed record
         required (056)."""
         self._backend: ProvenanceBackend | None = None
-        self._policy: tuple[ProvenancePolicy, float] | None = None
+        self._policy: _Rule | None = None
         self._loading: asyncio.Task[ProvenancePolicy] | None = None
+        self._kept: tuple[KeptPolicies, str] | None = None
+        """The kept rules of the person signed in, and that person."""
+        self._person: str | None = None
+        """The person the state is for (tenant and user); None before the first call."""
+
+    async def forget(self) -> None:
+        """After "Remove my data": the rule in use goes, and the kept rules: the module's went with the person's folder; a host's
+        own store is cleared where it can be (`clear`), else it stays the host's. The backend the module made goes too; a host's
+        own backend stays the host's. TypeScript: `ModuleState.forget`."""
+        self._drop_person()
+        clear = getattr(self.options.kept_policies, "clear", None)
+        if clear is not None:
+            await clear()
+
+    def _drop_person(self) -> None:
+        """What belongs to the person signed in: the rule in use, the backend the module made, the kept rules' store."""
+        if self.options.backend is None:
+            self._backend = None
+        self._policy = None
+        self.policy_unread = False
+        if self._kept is not None:
+            _close(self._kept[0])
+        self._kept = None
+
+    def _settle_person(self, call: ToolServiceCall) -> None:
+        """Another person signed in (the profile's principal changed): nothing of the last one's is used for them. ASVS 5.0
+        V8.2.2 (data per user)."""
+        person = _person_of(call)
+        if self._person is not None and self._person != person:
+            self._drop_person()
+        self._person = person
+
+    def _kept_policies(self, call: ToolServiceCall) -> KeptPolicies:
+        """The kept rules of the person signed in: a file in their own folder; memory for a server that names no person."""
+        if self.options.kept_policies is not None:
+            return self.options.kept_policies
+        person = _person_of(call)
+        if self._kept is None or self._kept[1] != person:
+            if self._kept is not None:
+                _close(self._kept[0])
+            principal = call.agent.profile.principal
+            policies: KeptPolicies = (
+                FileKeptPolicies(principal.user_id) if principal is not None and principal.user_id else MemoryKeptPolicies()
+            )
+            self._kept = (policies, person)
+        return self._kept[0]
 
     def backend(self, call: ToolServiceCall) -> ProvenanceBackend:
+        self._settle_person(call)
         if self._backend is None:
             if self.options.backend is not None:
                 self._backend = self.options.backend
@@ -281,8 +338,9 @@ class _ModuleState:
         return LocalProvenanceBackend(self.options.local_backend, _LocalContext(agent))
 
     async def policy(self, call: ToolServiceCall) -> ProvenancePolicy:
-        if self._policy is not None and time.monotonic() < self._policy[1]:
-            return self._policy[0]
+        self._settle_person(call)
+        if self._policy is not None and time.monotonic() < self._policy.until:
+            return self._policy.value
         if self._loading is None:
             self._loading = asyncio.ensure_future(self._load(call))
         loading = self._loading
@@ -293,21 +351,69 @@ class _ModuleState:
                 self._loading = None
 
     async def _load(self, call: ToolServiceCall) -> ProvenancePolicy:
+        backend = self.backend(call)
+        # Kept per server (the agent's server and agent); an agent without a server reads its rule on the device.
+        standalone = call.agent.connection == AgentConnection.STANDALONE
+        server = None if standalone or self.options.backend is not None else policy_server_key(call.agent.server_client)
         try:
             async with asyncio.timeout(_POLICY_TIMEOUT):
-                server = await self.backend(call).policy()
-            value = tighten_policy(server, self.options.policy, _warn_once)
-            self._policy = (value, time.monotonic() + _POLICY_TTL)
+                read = await backend.policy()
         except Exception as error:
-            # A server without the module has no policy: the contract's defaults. Otherwise the last one known, tried again soon.
-            without = isinstance(error, FadenstackApiError) and error.status == 404
-            if self._policy is not None:
-                value = self._policy[0]
-            else:
-                value = tighten_policy(DEFAULT_PROVENANCE_POLICY, self.options.policy, _warn_once)
-            self._policy = (value, time.monotonic() + (_POLICY_TTL if without else _POLICY_RETRY))
-            return value
+            return await self._unread(call, backend, server, error)
+        value = tighten_policy(read, self.options.policy, _warn_once)
+        self._policy = _Rule(value, time.monotonic() + _POLICY_TTL, known=True)
+        self.policy_unread = False
+        if server is not None:
+            with contextlib.suppress(Exception):  # not kept: the rule in use is still the one read
+                await self._kept_policies(call).keep(server, read)
         return value
+
+    async def _unread(
+        self, call: ToolServiceCall, backend: ProvenanceBackend, server: str | None, error: Exception
+    ) -> ProvenancePolicy:
+        """The rule could not be read. ASVS 5.0 V2.3 (business logic): the organisation's rule never falls back to the defaults
+        in silence."""
+        defaults = tighten_policy(DEFAULT_PROVENANCE_POLICY, self.options.policy, _warn_once)
+        # Marking switched off on the server the person signed in to: no rule to keep to; placements go without the mark and say
+        # so.
+        if marking_switched_off(backend, error):
+            self._policy = _Rule(defaults, time.monotonic() + _POLICY_RETRY, known=False)
+            self.policy_unread = False
+            return defaults
+        # Any other fault, a 404 too: the last rule this server gave, read in this run or kept from an earlier one. Without one
+        # the defaults apply, the signed record stays required, and placements tell the app (056).
+        known = self._policy.value if self._policy is not None and self._policy.known else None
+        if known is None and server is not None:
+            try:
+                kept = await self._kept_policies(call).read(server)
+            except Exception:
+                kept = None  # nothing kept can be read: as if none was kept
+            if kept is not None:
+                known = tighten_policy(kept, self.options.policy, _warn_once)
+        self.policy_unread = known is None
+        value = known if known is not None else defaults
+        self._policy = _Rule(value, time.monotonic() + _POLICY_RETRY, known=known is not None)
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    """The rule in use, until when, and whether it is the server's (read now, or kept), not the contract's defaults."""
+
+    value: ProvenancePolicy
+    until: float
+    known: bool
+
+
+def _person_of(call: ToolServiceCall) -> str:
+    principal = call.agent.profile.principal
+    return f"{principal.tenant_id}\n{principal.user_id}" if principal is not None else ""
+
+
+def _close(policies: KeptPolicies) -> None:
+    close = getattr(policies, "close", None)
+    if close is not None:
+        close()
 
 
 class _LocalContext:
