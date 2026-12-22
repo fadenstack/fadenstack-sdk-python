@@ -70,6 +70,7 @@ __all__ = [
     "AUTHORITY_TIME",
     "DEFAULT_TIMESTAMP_AUTHORITY",
     "DEVICE_CLOCK_TIME",
+    "KEY_STORE_RETRY",
     "KeptRecord",
     "LocalProvenanceBackend",
     "LocalProvenanceContext",
@@ -78,6 +79,10 @@ __all__ = [
 
 _MAX_TIMESTAMP_ANSWER: Final = 1024 * 1024
 """The most bytes of a time-stamp authority's answer that are read."""
+
+KEY_STORE_RETRY: Final = timedelta(minutes=1)
+"""How long a key in memory signs before the locked key store is asked for the kept key again: it may ask the person each time.
+.NET: `LocalProvenanceBackend.KeyStoreRetry`."""
 
 DEFAULT_TIMESTAMP_AUTHORITY: Final = "http://timestamp.digicert.com"
 """DigiCert's public time-stamp service. Plain http is fine: the token is signed, and only a hash leaves."""
@@ -216,6 +221,8 @@ class LocalProvenanceBackend:
         self.options = LocalProvenanceOptions() if options is None else options
         self._context = context
         self._signer: DeviceSigner | None = self.options.signer
+        self._signer_tried: datetime | None = None
+        self._signer_lock = threading.Lock()
         self._logger: FadenstackLogger | None = self.options.logger
         self._log_lock = threading.Lock()
         self._stamping = False
@@ -227,10 +234,26 @@ class LocalProvenanceBackend:
             self._logger = logger
 
     async def signer(self) -> DeviceSigner:
-        """The device's signer (made, or read from the OS key store, on first use)."""
-        if self._signer is None:
-            self._signer = DeviceSigner.for_installation(device_store.default_key_file(), default_protector())
-        return self._signer
+        """The device's signer (made, or read from the OS key store, on first use). While the key store is locked a key in memory
+        signs, one for all of that time, and the kept key is asked for again after `KEY_STORE_RETRY`; a kept key is never
+        written over meanwhile (`DeviceSigner.for_installation`). A signer that could not be made at all (the error is raised)
+        is tried again on the next call. .NET: `LocalProvenanceBackend.Signer`."""
+        if self.options.signer is not None:
+            return self.options.signer
+        with self._signer_lock:
+            protector = default_protector()
+            before = self._signer
+            now = self._now()
+            if before is not None and before.persisted:
+                return before
+            waited = self._signer_tried is not None and abs(now - self._signer_tried) < KEY_STORE_RETRY
+            if before is not None and (not protector.encrypts or waited):
+                return before
+            signer = DeviceSigner.for_installation(device_store.default_key_file(), protector)
+            if before is not None and not signer.persisted:
+                signer = before  # still locked: one key in memory for all of that time, not one per try
+            self._signer, self._signer_tried = signer, now
+            return signer
 
     def _now(self) -> datetime:
         return datetime.now(UTC) if self.options.now is None else self.options.now()

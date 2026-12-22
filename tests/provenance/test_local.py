@@ -90,6 +90,7 @@ from fadenstack.provenance.local_backend import (
     AUTHORITY_TIME,
     DEFAULT_TIMESTAMP_AUTHORITY,
     DEVICE_CLOCK_TIME,
+    KEY_STORE_RETRY,
     KeptRecord,
     LocalProvenanceBackend,
     LocalProvenanceContext,
@@ -286,14 +287,50 @@ class PlainProtector:
         return data
 
 
-class FailingProtector:
+class KeyStoreError(Exception):
+    """An exception of the key store's own kind, as the Keychain or the Secret Service raise when the person says no."""
+
+
+class LockableStore:
+    """A key store that can be locked. .NET: `Encrypting` in `LocalProvenanceTests.cs`."""
+
     encrypts = True
 
+    def __init__(self) -> None:
+        self.locked = False
+        """Encrypts, but decrypts nothing."""
+        self.locked_entirely = False
+        """Does neither, and says so with an exception of its own kind."""
+        self.asked = 0
+        """How often it was used: the real ones may ask the person each time."""
+
     def protect(self, data: bytes) -> bytes:
+        self.asked += 1
+        if self.locked_entirely:
+            raise KeyStoreError
         return data[::-1]
 
     def unprotect(self, data: bytes) -> bytes:
-        raise SecretProtectionError("not this user's")
+        self.asked += 1
+        if self.locked_entirely:
+            raise KeyStoreError
+        if self.locked:
+            raise SecretProtectionError("locked")
+        return data[::-1]
+
+
+class MineOnlyProtector:
+    """Decrypts what it encrypted, and nothing else: DPAPI with another user's file."""
+
+    encrypts = True
+
+    def protect(self, data: bytes) -> bytes:
+        return b"mine:" + data[::-1]
+
+    def unprotect(self, data: bytes) -> bytes:
+        if not data.startswith(b"mine:"):
+            raise SecretProtectionError("not this user's")
+        return data[len(b"mine:") :][::-1]
 
 
 def test_the_key_is_kept_only_encrypted_and_read_back_as_the_same_key(tmp_path: Path) -> None:
@@ -398,12 +435,96 @@ def test_without_a_protector_that_encrypts_the_key_lives_in_memory_and_nothing_i
 def test_a_key_file_this_user_cannot_read_is_replaced(tmp_path: Path) -> None:
     file = tmp_path / "keys" / "signing.key"
     file.parent.mkdir(parents=True)
-    file.write_bytes(bytes([1, 2, 3]))
+    file.write_bytes(bytes([1, 2, 3]))  # another user's copy: the key store works, but not for this file
+    protector = MineOnlyProtector()
 
-    signer = DeviceSigner.for_installation(file, FailingProtector())
+    signer = DeviceSigner.for_installation(file, protector)
 
     assert signer.persisted
     assert file.read_bytes() != bytes([1, 2, 3])
+    assert DeviceSigner.for_installation(file, protector).key_id == signer.key_id
+
+
+def test_a_key_store_that_is_locked_for_a_moment_does_not_cost_the_signing_key(tmp_path: Path) -> None:
+    file = tmp_path / "keys" / "provenance-signing.key"
+    protector = LockableStore()
+    kept = DeviceSigner.for_installation(file, protector)
+    before = file.read_bytes()
+
+    protector.locked = True
+    meanwhile = DeviceSigner.for_installation(file, protector)
+    assert not meanwhile.persisted
+    assert meanwhile.key_id != kept.key_id
+    assert file.read_bytes() == before  # the kept key is not written over
+    assert DeviceSigner.verify(meanwhile.sign({"id": "x"})) == {"id": "x"}
+
+    protector.locked = False
+    again = DeviceSigner.for_installation(file, protector)
+    assert again.persisted
+    assert again.key_id == kept.key_id
+    file.write_text("damaged")  # unreadable while the key store works: a new key takes its place
+    renewed = DeviceSigner.for_installation(file, protector)
+    assert renewed.persisted
+    assert DeviceSigner.for_installation(file, protector).key_id == renewed.key_id
+
+
+@pytest.mark.parametrize("has_key", [True, False])
+def test_a_key_store_that_refuses_entirely_signs_in_memory_and_writes_nothing(tmp_path: Path, has_key: bool) -> None:
+    file = tmp_path / "keys" / "provenance-signing.key"
+    protector = LockableStore()
+    kept = DeviceSigner.for_installation(file, protector) if has_key else None
+    before = file.read_bytes() if has_key else None
+
+    protector.locked_entirely = True
+    meanwhile = DeviceSigner.for_installation(file, protector)
+
+    assert not meanwhile.persisted
+    assert kept is None or meanwhile.key_id != kept.key_id
+    assert (file.read_bytes() if has_key else None) == before
+    assert file.exists() == has_key
+    assert DeviceSigner.verify(meanwhile.sign({"id": "x"})) == {"id": "x"}
+
+
+def _file_bytes(file: Path) -> bytes | None:
+    """The file's bytes; None without one."""
+    return file.read_bytes() if file.is_file() else None
+
+
+@pytest.mark.parametrize(("entirely", "has_key"), [(False, True), (True, True), (True, False)])
+async def test_a_key_in_memory_signs_only_while_the_key_store_is_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entirely: bool, has_key: bool
+) -> None:
+    # The key store was locked when the first record was signed: the kept key signs again soon after it opens, without a
+    # restart. .NET: `A_key_in_memory_signs_only_while_the_key_store_is_locked`.
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    store = LockableStore()
+    monkeypatch.setattr("fadenstack.provenance.local_backend.default_protector", lambda: store)
+    backend = _backend(tmp_path, signer=None, now=lambda: now)
+    file = Path(device_store.default_key_file())
+    kept = DeviceSigner.for_installation(file, store) if has_key else None
+    stored = _file_bytes(file)
+    assert (stored is not None) == has_key
+    store.locked, store.locked_entirely = True, entirely
+    meanwhile = await backend.signer()
+    assert not meanwhile.persisted
+    asked = store.asked
+
+    now += KEY_STORE_RETRY
+    assert await backend.signer() is meanwhile  # still locked: the same key in memory, not one per try
+    assert store.asked > asked
+    asked = store.asked
+    store.locked, store.locked_entirely = False, False
+    assert await backend.signer() is meanwhile
+    assert store.asked == asked  # not asked again at once: a key store may ask the person each time
+    assert _file_bytes(file) == stored  # the kept key is not written over, and none is written while locked
+    now += KEY_STORE_RETRY
+
+    signer = await backend.signer()
+    assert signer.persisted
+    assert signer.key_id != meanwhile.key_id
+    assert signer.key_id == (kept.key_id if kept is not None else signer.key_id)
+    assert await backend.signer() is signer
+    assert DeviceSigner.verify(meanwhile.sign({"id": "x"})) == {"id": "x"}  # one signing with it then is not cut off
 
 
 @pytest.mark.parametrize(

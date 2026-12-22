@@ -37,6 +37,7 @@ import json
 import os
 import re
 import secrets
+import threading
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -63,7 +64,8 @@ from fadenstack.provenance.der import (
     utc_time,
     utf8_string,
 )
-from fadenstack.secrets import SecretProtectionError, SecretProtector, read_shared, write_owner_only
+from fadenstack.secrets import SecretProtector, read_shared, write_owner_only
+from fadenstack.secrets.secret_protection import can_read, write_new_owner_only
 
 __all__ = [
     "DeviceSigner",
@@ -80,6 +82,9 @@ _KID_PREFIX: Final = "device:"
 _COORDINATE: Final = 32  # P-256
 _ECDSA_WITH_SHA256: Final = "1.2.840.10045.4.3.2"
 _CURVE: Final = ec.SECP256R1()
+_INSTALLING: Final = threading.Lock()
+"""Held while a key is read or made: two agents of a process that start together get the same key, not one each. Across
+processes the file decides (`write_new_owner_only`)."""
 
 
 class DeviceSigner:
@@ -119,25 +124,59 @@ class DeviceSigner:
     @classmethod
     def for_installation(cls, file: str | os.PathLike[str], protector: SecretProtector) -> DeviceSigner:
         """The installation's signer: its key from `file`, decrypted by `protector`, or a new key written there. A `protector`
-        that does not encrypt gets a key in memory only, and nothing is written. A key file that cannot be read (another
-        user's copy, a damaged file) is replaced by a new key; records signed before keep their own public key, so they still
-        verify. `TypeError` for a `protector` that is None."""
+        that does not encrypt gets a key in memory only, and nothing is written; so does one that is locked just now, or that
+        the person did not allow to be used: what they make then is still signed, and a kept key stays. A key file this user
+        cannot read while the protector works (another user's copy, a damaged file) is replaced by a new key; records signed
+        before keep their own public key, so they still verify. `TypeError` for a `protector` that is None. ASVS 5.0 V11.4
+        (keys in a key store), V14.2 (data at rest): a kept key is never written over because the store is locked. .NET:
+        `DeviceSigner.ForInstallation`."""
         if protector is None:  # pyright: ignore[reportUnnecessaryComparison]
             raise TypeError("protector")
         if not protector.encrypts:
             return cls.ephemeral()
-        path = Path(file)
-        if path.is_file():
-            try:
-                return cls._load(protector.unprotect(read_shared(path)))
-            except (SecretProtectionError, ValueError, KeyError, TypeError):
-                # A key this user cannot read (another user's copy, a damaged file): a new one takes its place. Records
-                # signed before keep their own public key, so they still verify.
-                pass
+        with _INSTALLING:
+            return cls._read_or_make(Path(file), protector)
+
+    @classmethod
+    def _read_or_make(cls, path: Path, protector: SecretProtector) -> DeviceSigner:
+        kept = cls._read(path, protector)
+        if kept is not None:
+            return kept
         signer = cls._create(persisted=True)
+        try:
+            stored = protector.protect(signer._export())
+        except Exception:  # each key store has its own kind of exception
+            return cls.ephemeral()
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_owner_only(path, protector.protect(signer._export()))
+        if write_new_owner_only(path, stored):
+            return signer
+        if not can_read(protector, stored):
+            return cls.ephemeral()  # it encrypts, but decrypts nothing just now: the kept key stays
+        theirs = cls._read(path, protector)
+        if theirs is not None:
+            return theirs  # another app of the person made the key at the same moment: that one is the installation's
+        write_owner_only(path, stored)  # a damaged file, or another user's copy
         return signer
+
+    @classmethod
+    def _read(cls, path: Path, protector: SecretProtector) -> DeviceSigner | None:
+        """The key in the file; None without one, or for one this user cannot read (another user's copy, a damaged file, or a
+        key store that is locked just now): whether the store or the file is to blame is asked before anything is written over
+        it."""
+        try:
+            if not path.is_file():
+                return None
+            stored = read_shared(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        try:
+            plain = protector.unprotect(stored)
+        except Exception:  # each key store has its own kind of exception
+            return None
+        try:
+            return cls._load(plain)
+        except (ValueError, KeyError, TypeError):
+            return None
 
     @classmethod
     def ephemeral(cls) -> DeviceSigner:
