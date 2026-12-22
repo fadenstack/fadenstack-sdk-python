@@ -24,7 +24,7 @@ before 1.0, a minor version may break the API, and this file says where it does.
 ### New
 
 - Each server's data now has its own folders: `users/s.<server key>.<user id>`, keyed by `server_url`, not `api_url`.
-  This covers chats, "Allow always", thinking levels, app records and provenance. The own AI's folder is unchanged.
+  Each person's folder, the own AI's too, now gets `owner.sha256`: the SHA-256 of the exact id.
 - An earlier folder `users/<user id>` stays in use when all its app records name this server. If they name only other
   servers, it is left untouched, and `earlier_data_other_address` is true.
 
@@ -34,6 +34,7 @@ before 1.0, a minor version may break the API, and this file says where it does.
   the person says OK there, or until the data is gone.
 - On OK, call `acknowledge_earlier_data_set_aside()` or `acknowledge_earlier_data_other_address()`.
 - An app record now also keeps `gateway`. It counts as this server's when its `server` or `gateway` names it.
+  `provenance/policies.json` keeps each server's last marking rule; "Export my data" copies it.
 
 ### Fixed
 
