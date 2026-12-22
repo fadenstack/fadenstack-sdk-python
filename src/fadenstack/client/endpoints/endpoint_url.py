@@ -20,7 +20,12 @@ __all__ = ["endpoint_base", "endpoint_chat_completions", "endpoint_models", "end
 _ADDRESS: Final = "An endpoint's address is an absolute http or https URL."
 _DEFAULT_PORTS: Final = {"http": 80, "https": 443, "ws": 80, "wss": 443, "ftp": 21}
 _LEADING_SLASHES: Final = re.compile(r"^/+")
-_TRAILING_SLASHES: Final = re.compile(r"/+$")
+
+
+def _without_trailing_slashes(path: str) -> str:
+    """`re.sub("/+$", "", path)` in one pass: as in `re`, `$` also matches before a final line feed, which stays."""
+    feed = path.endswith("\n")
+    return (path[:-1] if feed else path).rstrip("/") + ("\n" if feed else "")
 
 
 def _origin(url: httpx2.URL) -> str:
@@ -51,7 +56,7 @@ def endpoint_base(base_url: str | httpx2.URL) -> httpx2.URL:
         # A key in the address would be written wherever the address is (settings, logs): it goes into the key provider.
         raise ValueError("An endpoint's address carries no user name or password: give the key separately.")
     path = url.raw_path.decode("ascii") or "/"
-    return httpx2.URL(f"{_origin(url)}{_TRAILING_SLASHES.sub('', path)}/")
+    return httpx2.URL(f"{_origin(url)}{_without_trailing_slashes(path)}/")
 
 
 def endpoint_chat_completions(base_url: str | httpx2.URL) -> httpx2.URL:

@@ -18,7 +18,10 @@ __all__ = ["EntryTypes", "SessionInfo", "TranscriptEntry", "TurnStatus", "new_id
 # What JavaScript's `\s` and `trim()` take for white space (not Python's: U+FEFF is in, U+0085 and U+001C to U+001F are out).
 _SPACE = r"\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 _SPACES = re.compile(rf"[{_SPACE}]+")
-_EDGES = re.compile(rf"^[{_SPACE}]+|[{_SPACE}]+\Z")
+_JS_WHITESPACE = (
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,11 +111,11 @@ def title_of(text: str | None) -> str | None:
     character). TypeScript: `titleOf`."""
     if not text:
         return None
-    line = _EDGES.sub("", _SPACES.sub(" ", text))
+    line = _SPACES.sub(" ", text).strip(_JS_WHITESPACE)
     if not line:
         return None
     # PARITY: TypeScript counts UTF-16 units, so a title of characters outside the Basic Multilingual Plane (most emoji) is
     # cut after fewer characters there than here.
     if len(line) <= 60:
         return line
-    return f"{_EDGES.sub('', line[:57])}..."
+    return f"{line[:57].strip(_JS_WHITESPACE)}..."

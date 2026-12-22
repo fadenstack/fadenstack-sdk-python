@@ -6,15 +6,16 @@ wrote find_files' arguments as its answer): how to tell, and the note the round 
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 
 from fadenstack.client.chat.types import ToolDefinition
 
 __all__ = ["text_call", "text_call_note"]
 
-_SPACE = r"\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-_EDGES = re.compile(rf"^[{_SPACE}]+|[{_SPACE}]+\Z")
+_JS_WHITESPACE = (
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
 
 
 def text_call_note(tool: str) -> str:
@@ -35,7 +36,7 @@ def text_call(text: str, tools: Sequence[ToolDefinition] | None) -> str | None:
     parameters (all its required ones, no others), or a call's envelope (`{"name": "<an offered tool>", "arguments":
     {...}}`). The tool's name, "" when two tools fit; None when it is no such call. TypeScript: `textCall`. .NET:
     `TextCalls.Find`."""
-    trimmed = _EDGES.sub("", text)
+    trimmed = text.strip(_JS_WHITESPACE)
     if not tools or len(trimmed) < 2 or not trimmed.startswith("{") or not trimmed.endswith("}"):
         return None
     try:

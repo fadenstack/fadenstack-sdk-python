@@ -48,6 +48,12 @@ _NAME_FORM: Final = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _ABSENT: Final = object()
 
 
+def _strip_quotes(text: str) -> str:
+    """`re.sub("^[\\"']+|[\\"']+$", "", text)` in one pass: as in `re`, `$` also matches before a final line feed, which stays."""
+    feed = text.endswith("\n")
+    return (text[:-1] if feed else text).strip("\"'") + ("\n" if feed else "")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SkillDefinition:
     """A skill as the module reads it: the standard fields of a SKILL.md frontmatter, the body (the text after the frontmatter)
@@ -192,7 +198,7 @@ def extra_frontmatter_key(skill_md: str) -> str | None:
         colon = line.find(":")
         if colon <= 0:
             continue
-        key = re.sub(r"^[\"']+|[\"']+$", "", js_trim(line[:colon]))
+        key = _strip_quotes(js_trim(line[:colon]))
         if key not in STANDARD_FIELDS:
             return _cut(key, 40)
     return None

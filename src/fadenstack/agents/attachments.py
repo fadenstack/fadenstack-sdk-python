@@ -27,7 +27,10 @@ __all__ = [
 # What JavaScript's `\s` takes for white space (U+FEFF is in; Python's `\s` also takes U+0085 and U+001C to U+001F).
 _SPACE = r"\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 _SPACES = re.compile(rf"[{_SPACE}]+")
-_EDGES = re.compile(rf"^[{_SPACE}]+|[{_SPACE}]+\Z")
+_JS_WHITESPACE = (
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
 _DATA_URL = re.compile(r"data:([^,]*?)(;base64)?,(.*)", re.IGNORECASE | re.DOTALL)
 _HEX2 = re.compile(r"[0-9a-fA-F]{2}")
 
@@ -124,7 +127,7 @@ def check_picture(data_url: str) -> CheckedPicture | RefusedPicture:
     data is `missing`, anything but a PNG, JPEG, WebP or GIF is `type`. A picture that passes comes back with the type its
     bytes show, and its URL says that type (base64). OWASP ASVS 5.0 V5 (file handling: the content decides the type, not
     the declared one). TypeScript: `checkPicture`. .NET: `PictureData.Check`."""
-    trimmed = _EDGES.sub("", data_url)
+    trimmed = data_url.strip(_JS_WHITESPACE)
     match = _DATA_URL.fullmatch(trimmed)
     if match is None:
         return RefusedPicture(PictureProblem.TYPE if trimmed else PictureProblem.MISSING)
