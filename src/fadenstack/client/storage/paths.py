@@ -385,7 +385,7 @@ def user_segment(user_id: str) -> str:
         users = os.path.join(data_root(), "users")
         governed = governed_user_id(raw)
         return person_folders.server_folder(
-            users, _server_segment(key, raw), _segment(governed), key, person_folders.sha256_hex(governed)
+            users, _server_segment(key, raw), _segment(governed), key, person_folders.sha256_hex(governed), earlier_id=governed
         )
     return _segment(user_id)
 

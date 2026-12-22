@@ -160,6 +160,25 @@ def test_an_earlier_name_that_starts_with_s_dot_is_never_kept() -> None:
     assert person_folders.classify_earlier(users(), f"s.{server_key(A)}.user-1", server_key(A), "") == "none"
 
 
+def test_an_earlier_id_that_starts_with_s_dot_is_never_kept_and_the_folder_it_looks_like_stays_closed() -> None:
+    hostile = f"s.{server_key(B)}.user-1"  # server A names a user after server B's person, as the SDK keeps that person
+    bens = users(hostile)
+    os.makedirs(os.path.join(bens, "sessions", "docs"))
+    Path(bens, "sessions", "docs", "s1.jsonl").write_text("{}\n", encoding="utf-8")
+    name = paths._segment(hostile)  # pyright: ignore[reportPrivateUsage]
+    assert not name.startswith("s.")  # an earlier SDK hashed it: only the id shows what it looks like
+    folder = earlier(name, A)  # its records all name server A
+
+    mine = paths.user(paths.server_user_id(A, hostile))
+
+    assert mine != folder  # not kept in place, as in .NET and TypeScript
+    assert os.path.basename(mine).startswith(f"s.{server_key(A)}.h.")
+    assert os.path.isfile(os.path.join(folder, "sessions", "docs", "s1.jsonl"))  # left as it was
+    assert os.path.isfile(os.path.join(bens, "sessions", "docs", "s1.jsonl"))
+    assert aside() == []
+    assert not os.path.isfile(person_folders.notice_file(mine))
+
+
 def test_an_earlier_folder_whose_owner_record_names_another_id_is_not_kept() -> None:
     folder = earlier("user-1", A)
     Path(folder, person_folders.OWNER_RECORD_NAME).write_text(person_folders.sha256_hex("user-2"), encoding="ascii")

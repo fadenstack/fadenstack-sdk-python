@@ -243,17 +243,23 @@ def classify_earlier(users: str, earlier: str, key: str, owner: str) -> Earlier:
     return "aside"
 
 
-def server_folder(users: str, new: str, earlier: str, key: str, owner: str) -> str:
+def server_folder(users: str, new: str, earlier: str, key: str, owner: str, *, earlier_id: str) -> str:
     """The folder name of a server person, decided once per process: `new` when it exists; else the earlier folder when its
     records all name this server (it stays in place, so an app on an earlier SDK still finds it); else `new`. Ruling (B) of
-    22 Dec 2026: an earlier folder is kept only when every app record in it names this server (OWASP ASVS 5.0 V8.2.2)."""
+    22 Dec 2026: an earlier folder is kept only when every app record in it names this server (OWASP ASVS 5.0 V8.2.2). It is
+    never kept when the earlier id (`earlier_id`) starts with `s.`: a server could give a user the id another server's person
+    is kept under. .NET: `ServerSegment`."""
     cached = users + "\n" + new
     with _lock:
         if cached in _resolved:
             return _resolved[cached]
     choice = new
     with contextlib.suppress(OSError):
-        if not os.path.isdir(os.path.join(users, new)) and classify_earlier(users, earlier, key, owner) == "keep":
+        if (
+            not earlier_id.startswith("s.")
+            and not os.path.isdir(os.path.join(users, new))
+            and classify_earlier(users, earlier, key, owner) == "keep"
+        ):
             choice = earlier
     with _lock:
         return _resolved.setdefault(cached, choice)
@@ -275,7 +281,7 @@ def prepare_server_person(
             return
         _done.add(done)
     with contextlib.suppress(OSError):
-        if server_folder(users, new, earlier, key, owner) == earlier:
+        if server_folder(users, new, earlier, key, owner, earlier_id=governed_id) == earlier:
             _run(users, governed_id, earlier, legacy_segment, plain)
             return
         notice = other_address = False
@@ -304,16 +310,4 @@ def _another_servers_folder(users: str, new: str, key: str) -> bool:
         found = _SERVER_FOLDER.fullmatch(entry_name)
         if found is not None and found.group(1) not in ours and found.group(2) == name and not _is_link(path):
             return True
-    return False
-    for entry in entries:
-        if True:
-            found = _SERVER_FOLDER.fullmatch(entry.name)
-            if (
-                found is not None
-                and found.group(1) != key
-                and found.group(2) == name
-                and entry.is_dir(follow_symlinks=False)
-                and not _is_link(entry.path)
-            ):
-                return True
     return False
