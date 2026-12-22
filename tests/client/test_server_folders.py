@@ -7,6 +7,7 @@ import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import IO, Any
 
 import pytest
 
@@ -350,3 +351,144 @@ def test_a_new_process_start_forgets_the_noted_api_addresses() -> None:
     servers.note_api_address(A, API)
     person_folders.reset_for_tests()
     assert servers.keys_of_this_server(server_key(A)) == frozenset({server_key(A)})
+
+
+# -- Compliance, 22 Dec 2026: records that cannot be read, odd server values, and the other-address check ------------------
+
+
+def record_file(name: str, content: bytes, *, also_this_server: bool) -> str:
+    """An earlier folder whose one record holds `content`; with `also_this_server`, a second, good record names server A."""
+    folder = earlier(name, *([A] if also_this_server else []))
+    Path(folder, "apps", "odd.json").write_bytes(content)
+    return folder
+
+
+BAD_RECORDS = {
+    "damaged JSON": b'{"server": "https://a.example"',
+    "not an object": json.dumps(["https://a.example"]).encode(),
+    "not UTF-8": b"\xff\xfe\x00{",
+    "empty": b"",
+    "too large": json.dumps({"server": A, "pad": "x" * (64 * 1024)}).encode(),
+}
+
+
+@pytest.mark.parametrize("also_this_server", [False, True], ids=["alone", "beside a record of this server"])
+@pytest.mark.parametrize("content", list(BAD_RECORDS.values()), ids=list(BAD_RECORDS))
+def test_a_record_that_cannot_be_read_never_keeps_the_folder(content: bytes, also_this_server: bool) -> None:
+    folder = record_file("user-1", content, also_this_server=also_this_server)
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    assert mine != folder
+    assert not os.path.isdir(folder)
+    [moved] = aside()
+    assert os.path.isfile(users(moved, "sessions", "docs", "s1.jsonl"))  # moved whole, unopened
+    assert os.path.isfile(person_folders.notice_file(mine))
+    assert not other_server_flag(mine)
+
+
+def test_a_record_the_device_refuses_to_open_never_keeps_the_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = record_file("user-1", json.dumps({"server": A}).encode(), also_this_server=True)
+
+    def refusing(file: str, mode: str = "r") -> IO[Any]:
+        if os.path.basename(file) == "odd.json":
+            raise PermissionError("access denied")
+        return open(file, mode)
+
+    monkeypatch.setattr(person_folders, "open", refusing, raising=False)  # the module's own `open`: nothing else is touched
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    monkeypatch.undo()
+    assert mine != folder  # the other record names this server, but the one it could not read may not
+    assert len(aside()) == 1
+    assert os.path.isfile(person_folders.notice_file(mine))
+
+
+def test_a_folder_named_like_a_record_or_too_many_records_never_keep_the_folder() -> None:
+    folder = earlier("user-1", A)
+    os.makedirs(os.path.join(folder, "apps", "folder.json"))
+    assert person_folders.classify_earlier(users(), "user-1", server_key(A), "") == "aside"
+    many = earlier("user-2", *([A] * 257))
+    assert person_folders.classify_earlier(users(), "user-2", server_key(A), "") == "aside"
+    assert os.path.isdir(many)  # only classified here: nothing moved
+
+
+MALFORMED = [
+    42,
+    None,
+    True,
+    [A],
+    {"url": A},
+    "",
+    "a.example",
+    "ftp://a.example",
+    "file:///C:/data",
+    "https://",
+    "//a.example",
+    "https://a.example:99999",
+    "https://[::1",
+    "javascript:alert(1)",
+]
+
+
+@pytest.mark.parametrize("also_this_server", [False, True], ids=["alone", "beside a record of this server"])
+@pytest.mark.parametrize("server", MALFORMED, ids=[repr(v)[:24] for v in MALFORMED])
+def test_a_malformed_server_value_names_no_server_and_never_keeps_the_folder(server: object, also_this_server: bool) -> None:
+    content = json.dumps({"app": "odd", "agents": ["docs"], "server": server}).encode()
+    record_file("user-1", content, also_this_server=also_this_server)
+    assert person_folders.classify_earlier(users(), "user-1", server_key(A), "") == "aside"
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    assert len(aside()) == 1
+    assert os.path.isfile(person_folders.notice_file(mine))
+    assert not other_server_flag(mine)  # an odd value never makes it another server's
+
+
+def test_another_tenants_person_at_another_address_raises_no_flag() -> None:
+    theirs = to_agent_principal({"tenant_id": "t-2", "user_id": "user-2", "agent_id": "docs"}, B)
+    mine = to_agent_principal({"tenant_id": "t-1", "user_id": "user-1", "agent_id": "docs"}, A)
+    assert theirs is not None
+    assert mine is not None
+    os.makedirs(os.path.join(paths.user(theirs.user_id), "sessions"))
+    assert not other_server_flag(paths.user(mine.user_id))
+
+
+@pytest.mark.parametrize(
+    ("theirs", "mine"),
+    [("USER-1", "user-1"), ("user-1 ", "user-1"), ("Anna Smith", "anna smith"), ("user_1", "user.1")],
+    ids=["letter case", "a trailing space", "hashed ids in two cases", "an underscore against a dot"],
+)
+def test_another_user_of_a_similar_id_at_another_address_raises_no_flag(theirs: str, mine: str) -> None:
+    os.makedirs(os.path.join(paths.user(paths.server_user_id(B, theirs)), "sessions"))
+    assert not other_server_flag(paths.user(paths.server_user_id(A, mine)))
+
+
+@pytest.mark.parametrize(
+    "crafted",
+    [
+        f"S.{server_key(B)}.user-1",
+        f"s.{server_key(B).upper()}.user-1",
+        f"s.{server_key(B)}.x.user-1",
+        f"s.{server_key(B)}.user-1.x",
+        f"s.{server_key(B)}..user-1",
+        f"s.{server_key(B)}user-1",
+        f"aside.20261222T000000Z.s.{server_key(B)}.user-1",
+        f"s.{server_key(A)}.user-1.old",
+    ],
+    ids=["capital S", "upper-case key", "a part in front", "a part behind", "two dots", "no dot", "an aside folder", "own key"],
+)
+def test_a_crafted_folder_name_raises_no_flag(crafted: str) -> None:
+    os.makedirs(users(crafted, "sessions"))
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    assert not other_server_flag(mine)
+    assert os.path.isdir(users(crafted, "sessions"))  # never opened or moved
+
+
+def test_a_file_named_like_another_servers_folder_raises_no_flag() -> None:
+    os.makedirs(users())
+    Path(users(f"s.{server_key(B)}.user-1")).write_bytes(b"")
+    assert not other_server_flag(paths.user(paths.server_user_id(A, "user-1")))
+
+
+def test_a_crafted_id_that_names_another_servers_folder_raises_no_flag_and_leaves_it_closed() -> None:
+    bens = users(f"s.{server_key(B)}.user-1")
+    os.makedirs(os.path.join(bens, "sessions"))
+    mine = paths.user(paths.server_user_id(A, f"s.{server_key(B)}.user-1"))
+    assert not other_server_flag(mine)
+    assert os.listdir(bens) == ["sessions"]
