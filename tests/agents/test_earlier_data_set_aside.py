@@ -87,7 +87,7 @@ async def test_nothing_set_aside_means_no_notice() -> None:
     assert not agent.earlier_data_set_aside
 
 
-def test_the_listing_skips_folders_that_were_set_aside_and_folders_that_hold_the_shared_marker() -> None:
+def test_the_listing_offers_folders_that_were_set_aside_and_skips_folders_that_hold_the_shared_marker() -> None:
     users = os.path.join(paths.data_root(), "users")
     for name in ("user-2", "aside.20261201T000000Z.user-9", "user-8"):
         write(os.path.join(users, name), os.path.join("sessions", SLUG, "s0.jsonl"), "{}\n")
@@ -95,4 +95,4 @@ def test_the_listing_skips_folders_that_were_set_aside_and_folders_that_hold_the
 
     listed = list_identities(None, DataScope.ALL_APPS, APP, SLUG)
 
-    assert [i.folder for i in listed] == ["user-2"]
+    assert sorted((i.folder, i.set_aside) for i in listed) == [("aside.20261201T000000Z.user-9", True), ("user-2", False)]

@@ -77,6 +77,10 @@ class MyDataIdentity:
     """The identity's server is the one the identity in use connects to: a kept sign-in is keyed by the server and the agent, not
     by the person, so forgetting this identity's would sign the person out of the identity in use. A host skips its sign-ins.
     TypeScript: `sharesSignInWithCurrent`."""
+    set_aside: bool = False
+    """A folder the SDK set aside unopened (`aside.<time>.<name>`): earlier data that two identities may share, or that no app
+    record names this identity's server for. It is offered like any other identity, never ticked; a panel adds a note that it
+    holds earlier data the app set aside, and that it may hold another identity's data. .NET: `SetAside`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,10 +132,11 @@ def list_identities(
         folders = sorted((entry.name, entry.path) for entry in scanned if entry.is_dir(follow_symlinks=True))
     listed: list[MyDataIdentity] = []
     for name, folder in folders:
+        set_aside = name.lower().startswith(storage_person_folders.ASIDE_PREFIX)
         if (
             (current is not None and name.lower() == current.lower())
             or _is_link(folder)
-            or not storage_person_folders.is_listable(folder)
+            or (not set_aside and not storage_person_folders.is_listable(folder))
             or not os.listdir(folder)
         ):
             continue
@@ -149,6 +154,7 @@ def list_identities(
             MyDataIdentity(
                 folder=name,
                 is_own_ai=is_own_ai,
+                set_aside=set_aside,
                 server=None if is_own_ai else server,
                 chats=chats(folder, own_agents if scope is DataScope.THIS_APP else None),
                 last_seen=last_seen or last_write(folder),
