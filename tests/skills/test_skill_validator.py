@@ -174,6 +174,12 @@ def test_refuses_a_key_beyond_the_six_standard_fields_naming_each() -> None:
         0x200E,
         0x00AD,
         0xE0041,
+        0x061C,
+        0x180E,
+        0x2061,
+        0xFE00,
+        0xE0100,
+        0xE01EF,
     ],
     ids=lambda c: f"U+{c:X}",
 )
@@ -431,3 +437,14 @@ def test_keeps_the_six_fields_only_when_it_writes_a_skill() -> None:
     assert text.startswith("---\nname: contract-review\ndescription: ")
     assert "keywords" not in text
     assert "title" not in text
+
+
+def test_keeps_an_emojis_presentation_selector_after_the_emoji_and_refuses_one_on_its_own_or_a_second_one() -> None:
+    assert check(changed(description="Reviews contracts \u2764\ufe0f and \u263a\ufe0e.")).ok is True
+    for text in (
+        "\ufe0fReviews contracts.",
+        "Reviews \u2764\ufe0f\ufe0f contracts.",
+        "Reviews \u200b\ufe0f contracts.",
+        "Reviews \ufe0f contracts.",
+    ):
+        assert check(changed(description=text)).ok is False, repr(text)

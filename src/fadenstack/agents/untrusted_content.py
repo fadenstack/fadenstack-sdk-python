@@ -18,24 +18,66 @@ __all__ = [
     "fence_text",
     "fence_untrusted",
     "fence_untrusted_with",
+    "is_hidden",
     "plain_text",
+    "remove_hidden",
 ]
 
 MAX_FENCED_CHARS: Final = 16000
 """What a fence carries of a body at most (about 4,000 tokens). Counted in code points."""
 
-_HIDDEN = re.compile(r"[\u200B\u2060\uFEFF\u200E\u200F\u202A-\u202E\u2066-\u2069]")
-_TAG_BLOCK = re.compile(r"[\U000E0000-\U000E007F]")
+_HIDDEN_RANGES: Final[tuple[tuple[int, int], ...]] = (
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x180E, 0x180E),
+    (0x200B, 0x200B),
+    (0x200E, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x2069),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0xE0000, 0xE007F),
+    (0xE0100, 0xE01EF),
+)
+"""The characters that hide text from people, or carry it unseen: the zero-width space (U+200B), the word joiner and the invisible
+operators (U+2060-2064), the byte order mark (U+FEFF), the direction marks and controls (U+061C, U+200E, U+200F, U+202A-202E,
+U+2066-2069), the soft hyphen (U+00AD), the Mongolian vowel separator (U+180E), the combining grapheme joiner (U+034F), the
+interlinear annotation characters (U+FFF9-FFFB), the variation selectors (U+FE00-FE0F, U+E0100-E01EF) and the tag block
+(U+E0000-E007F). The zero-width non-joiner and joiner (U+200C, U+200D) are not in it: Persian, Indic scripts and emoji need them.
+In order, so `is_hidden` can stop early. TypeScript: `HIDDEN_RANGES` (`isHiddenCodePoint`). .NET: `UntrustedContent.IsHidden`."""
+
+_HIDDEN: Final = re.compile("[" + "".join(f"{re.escape(chr(a))}-{re.escape(chr(b))}" for a, b in _HIDDEN_RANGES) + "]")
 _CONTROL = re.compile(r"[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]")
 
 _LABEL = re.compile(r"[a-z0-9-]{1,32}")
 
 
+def is_hidden(code_point: int) -> bool:
+    """Whether a code point is one that hides text from people (the list is `_HIDDEN_RANGES`). Every place that cleans or checks
+    text from outside asks this one list: a fence, a search result, a decline reason, a skill. TypeScript: `isHiddenCodePoint`.
+    .NET: `UntrustedContent.IsHidden`."""
+    for first, last in _HIDDEN_RANGES:
+        if code_point < first:
+            return False
+        if code_point <= last:
+            return True
+    return False
+
+
+def remove_hidden(text: str) -> str:
+    """`text` without the characters that hide text from people: zero width, direction controls, variation selectors, the tag
+    block and more (`is_hidden`). TypeScript: `removeHidden`."""
+    return _HIDDEN.sub("", text)
+
+
 def clean_untrusted(text: str) -> str:
-    """The characters that hide text from people (zero-width, bidi controls, the Unicode tag block) and stray control
-    characters removed; everything else stays. Line breaks and tabs stay. TypeScript: `cleanUntrusted`. .NET:
-    `UntrustedContent.Clean`."""
-    return _CONTROL.sub("", _HIDDEN.sub("", _TAG_BLOCK.sub("", text)))
+    """The characters that hide text from people (`remove_hidden`: zero width, direction controls, variation selectors, the
+    Unicode tag block and more) and stray control characters removed; everything else stays. Line breaks and tabs stay.
+    TypeScript: `cleanUntrusted`. .NET: `UntrustedContent.Clean`."""
+    return _CONTROL.sub("", remove_hidden(text))
 
 
 def plain_text(text: str | None, limit: int) -> str:

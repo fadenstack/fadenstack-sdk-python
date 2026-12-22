@@ -15,14 +15,18 @@ from collections.abc import Callable
 
 import pytest
 
+from fadenstack.agents.approvals import clean_reason
 from fadenstack.agents.untrusted_content import (
     MAX_FENCED_CHARS,
     clean_untrusted,
     fence_text,
     fence_untrusted,
     fence_untrusted_with,
+    is_hidden,
     plain_text,
+    remove_hidden,
 )
+from fadenstack.agents.web_search import clean_search_text
 
 
 def chars(*codes: int) -> str:
@@ -245,3 +249,86 @@ def test_fence_text_has_no_cut_when_max_chars_is_left_out_and_cuts_to_nothing_fo
     assert fence_text(kind="k", header="h\n", body="xyz", max_chars=2, tag=tags("ab")).endswith(
         "(The result was shortened: 1 characters were left out.)"
     )
+
+
+_HIDDEN_ENDS = [
+    0x00AD,
+    0x034F,
+    0x061C,
+    0x180E,
+    0x200B,
+    0x200E,
+    0x200F,
+    0x202A,
+    0x202E,
+    0x2060,
+    0x2064,
+    0x2066,
+    0x2069,
+    0xFE00,
+    0xFE0F,
+    0xFEFF,
+    0xFFF9,
+    0xFFFB,
+    0xE0000,
+    0xE007F,
+    0xE0100,
+    0xE01EF,
+]
+"""One per range of the list, at both ends of each range."""
+
+_SEEN_NEIGHBOURS = [
+    0x00AC,
+    0x00AE,
+    0x034E,
+    0x0350,
+    0x061B,
+    0x061D,
+    0x180D,
+    0x180F,
+    0x200A,
+    0x200C,
+    0x200D,
+    0x2065,
+    0x206A,
+    0xFDFF,
+    0xFE10,
+    0xFFF8,
+    0xFFFC,
+    0xE0080,
+    0xE00FF,
+    0xE01F0,
+]
+"""Just outside each range, and the joiners Persian, Indic scripts and emoji need."""
+
+
+def _reason(text: str) -> str:
+    cleaned = clean_reason(text)
+    assert cleaned is not None
+    return cleaned
+
+
+def _search(text: str) -> str:
+    return clean_search_text(text, 100)
+
+
+@pytest.mark.parametrize("code_point", _HIDDEN_ENDS, ids=lambda c: f"U+{c:04X}")
+def test_every_cleaner_removes_the_characters_that_carry_text_unseen(code_point: int) -> None:
+    # Variation selectors, soft hyphens, invisible operators and more: one list for fences, search results and decline reasons.
+    text = f"a{chr(code_point)}b"
+    assert is_hidden(code_point)
+    cleaners: list[Callable[[str], str]] = [clean_untrusted, remove_hidden, _search, _reason]
+    for clean in cleaners:
+        assert clean(text) == "ab"
+
+
+@pytest.mark.parametrize("code_point", _SEEN_NEIGHBOURS, ids=lambda c: f"U+{c:04X}")
+def test_the_characters_next_to_the_list_are_not_hidden(code_point: int) -> None:
+    assert not is_hidden(code_point)
+
+
+def test_the_joiners_persian_and_emoji_need_stay_and_a_byte_hidden_in_selectors_goes() -> None:
+    persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \U0001f468\u200d\U0001f469"
+    assert clean_untrusted(persian) == persian
+    # A byte hidden in each selector after one letter is gone, the letter stays.
+    assert clean_untrusted("x\U000e0100\U000e0148\U000e0169\ufe01y") == "xy"

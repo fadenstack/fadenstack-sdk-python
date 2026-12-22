@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 from typing import Final, TypeAlias
 
+from fadenstack.agents.untrusted_content import is_hidden
+
 __all__ = ["MAX_YAML_BYTES", "MAX_YAML_DEPTH", "FadenYamlError", "YamlValue", "parse_faden_yaml"]
 
 
@@ -65,21 +67,21 @@ def _deep() -> FadenYamlError:
 
 
 def _check_characters(text: str) -> None:
+    """Refuses control characters (tab and line breaks kept), the SDK's hidden characters (`is_hidden`) and the zero-width
+    non-joiner and joiner. A byte order mark at the start, and an emoji's presentation selector (U+FE0E, U+FE0F) right after a
+    character that is seen (not a space), are kept. TypeScript: `checkCharacters`."""
+    previous: int | None = None
     for i, ch in enumerate(text):
         c = ord(ch)
-        invisible = (
-            (c < 0x20 and c not in (0x09, 0x0A, 0x0D))
-            or c == 0x7F
-            or 0x80 <= c <= 0x9F
-            or 0x200B <= c <= 0x200F
-            or 0x202A <= c <= 0x202E
-            or 0x2060 <= c <= 0x2064
-            or 0x2066 <= c <= 0x2069
-            or c == 0x00AD
-            or (c == 0xFEFF and i > 0)
-        )
-        if invisible:
+        if _is_control_or_hidden(c, previous) and not (c == 0xFEFF and i == 0):
             raise FadenYamlError("The YAML holds a control or invisible character.")
+        previous = c
+
+
+def _is_control_or_hidden(c: int, previous: int | None) -> bool:
+    if c in (0xFE0E, 0xFE0F) and previous is not None and previous > 0x20 and not _is_control_or_hidden(previous, None):
+        return False
+    return (c < 0x20 and c not in (0x09, 0x0A, 0x0D)) or c == 0x7F or 0x80 <= c <= 0x9F or is_hidden(c) or c in (0x200C, 0x200D)
 
 
 _Line: TypeAlias = tuple[int, str]

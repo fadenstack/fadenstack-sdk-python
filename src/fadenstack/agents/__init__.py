@@ -446,7 +446,9 @@ from fadenstack.agents.untrusted_content import (
     clean_untrusted,
     fence_text,
     fence_untrusted,
+    is_hidden,
     plain_text,
+    remove_hidden,
 )
 from fadenstack.agents.user_data import (
     STANDALONE_PRINCIPAL,
@@ -779,6 +781,7 @@ __all__ = [
     "is_allowed_searxng_url",
     "is_changing_tool_source",
     "is_grant_handler",
+    "is_hidden",
     "is_local_path",
     "is_picture",
     "is_step_up_handler",
@@ -806,6 +809,7 @@ __all__ = [
     "reasoning_effort",
     "reasoning_level_of",
     "reasoning_wire",
+    "remove_hidden",
     "result_text",
     "retention_limits",
     "session_info",

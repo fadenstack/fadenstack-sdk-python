@@ -88,6 +88,11 @@ def test_reads(text: str, expected: str) -> None:
         ("a: x\u202ey\n", "invisible"),
         ("a: x\u0007y\n", "invisible"),
         ('a: "x\\u0007y"\n', "invisible"),
+        ("a: x\U000e0100y\n", "invisible"),
+        ("a: x\u061cy\n", "invisible"),
+        ("a: x\U000e0041y\n", "invisible"),
+        ("a: \u2764\ufe0f\ufe0f\n", "invisible"),
+        ("a: \ufe0f\n", "invisible"),
         ('a: "\\q"\n', "escape"),
     ],
 )
@@ -155,3 +160,8 @@ def test_reads_an_integer_as_dotnets_long_does_64_bits_else_text() -> None:
     assert parsed["c"] == -9223372036854775807
     assert parsed["d"] == -1
     assert parsed["e"] == "0x1ffffffffffffffff"
+
+
+def test_keeps_an_emojis_presentation_selector_after_the_emoji() -> None:
+    parsed = parse_faden_yaml("a: \u2764\ufe0f ok\nb: \u263a\ufe0e\n")
+    assert show(parsed) == '{a:"\u2764\ufe0f ok",b:"\u263a\ufe0e"}'

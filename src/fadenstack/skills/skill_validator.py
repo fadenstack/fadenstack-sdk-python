@@ -29,6 +29,7 @@ from fadenstack.agents.skill_authoring import (
     skill_issue,
 )
 from fadenstack.agents.skill_markdown import write_extension_yaml, write_skill_markdown
+from fadenstack.agents.untrusted_content import is_hidden
 from fadenstack.skills.skill_extension import SkillExtension
 
 __all__ = ["check_skill_document", "is_script", "path_problem", "scan_characters", "valid_name"]
@@ -80,16 +81,25 @@ _SCRIPT_FOLDERS: Final = ("scripts",)
 _INT_MAX: Final = 2147483647
 
 
-def _is_invisible(c: int) -> bool:
-    """Characters the eye does not see: zero width, direction controls, soft hyphen, invisible operators, line and paragraph
-    separators."""
+def _is_invisible(c: int, previous: int | None = None) -> bool:
+    """Characters the eye does not see: the SDK's list (`is_hidden`: zero width, direction controls, soft hyphen, invisible
+    operators, variation selectors, the tag block), and here also the zero-width non-joiner and joiner and the line and paragraph
+    separators. An emoji's presentation selector (U+FE0E, U+FE0F) right after a character that is seen (`previous`, not a space)
+    does not count. TypeScript: `isInvisible`."""
+    if _is_presentation(c, previous):
+        return False
+    return is_hidden(c) or c in (0x200C, 0x200D, 0x2028, 0x2029)
+
+
+def _is_presentation(c: int, previous: int | None) -> bool:
+    """U+FE0E or U+FE0F right after a character that is seen (not a space): an emoji shown as text or as a picture (U+2764
+    U+FE0F, a red heart). TypeScript: `isPresentation`."""
     return (
-        c in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x200E, 0x200F, 0x061C, 0x00AD, 0x180E, 0x2028, 0x2029, 0x034F)
-        or 0x202A <= c <= 0x202E
-        or 0x2066 <= c <= 0x2069
-        or 0x2061 <= c <= 0x2064
-        or 0xFFF9 <= c <= 0xFFFB
-        or 0xE0000 <= c <= 0xE007F
+        c in (0xFE0E, 0xFE0F)
+        and previous is not None
+        and previous > 0x20
+        and not _is_invisible(previous)
+        and not _is_control(previous)
     )
 
 
@@ -104,17 +114,20 @@ def scan_characters(text: str | None, subject: str, issues: list[SkillIssue], al
         return
     seen: set[int] = set()
     first = True
+    previous: int | None = None
     for character in text:
         if len(seen) >= 5:
             break
         c = ord(character)
+        before = previous
         at_start = first
         first = False
+        previous = c
         if at_start and c == 0xFEFF and allow_leading_bom:
             continue
-        if c not in seen and (_is_invisible(c) or _is_control(c)):
+        if c not in seen and (_is_invisible(c, before) or _is_control(c)):
             seen.add(c)
-            code = SkillIssueCode.INVISIBLE_CHARACTER if _is_invisible(c) else SkillIssueCode.CONTROL_CHARACTER
+            code = SkillIssueCode.INVISIBLE_CHARACTER if _is_invisible(c, before) else SkillIssueCode.CONTROL_CHARACTER
             issues.append(skill_issue(code, SkillSeverity.ERROR, subject, detail=f"U+{c:04X}"))
 
 
@@ -131,10 +144,12 @@ def path_problem(path: str | None) -> str | None:
     for part in parts:
         if len(part) == 0 or part in (".", "..") or len(part) > SkillLimits.PATH_PART_MAX or part[-1] in (" ", "."):
             return "has an empty, dot or too long part"
+        previous: int | None = None
         for ch in part:
             c = ord(ch)
-            if _is_invisible(c) or _is_control(c) or ch in '*?"<>|':
+            if _is_invisible(c, previous) or _is_control(c) or ch in '*?"<>|':
                 return "has a character a file name may not have"
+            previous = c
     if len(parts) == 1 and path.lower() in ("skill.md", "faden.yaml"):
         return "reserved"
     return None

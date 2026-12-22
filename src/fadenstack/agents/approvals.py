@@ -15,6 +15,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, Protocol
 
+from fadenstack.agents.untrusted_content import remove_hidden
 from fadenstack.client.tools.tool_modes import ToolClass
 
 __all__ = [
@@ -143,10 +144,8 @@ MAX_REASON_CHARS: Final = 500
 """The longest reason for declining that reaches the model and the transcript, in characters. .NET:
 `ApprovalDecision.MaxReasonChars`."""
 
-# Control characters (line breaks kept) and the invisible or direction marks a text can hide something in.
-_NOT_IN_A_REASON: Final = re.compile(
-    "[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u2060\ufeff\u200e\u200f\u202a-\u202e\u2066-\u2069]"
-)
+# Control characters (line breaks kept); the invisible or direction marks a text can hide something in go with `remove_hidden`.
+_CONTROL_IN_A_REASON: Final = re.compile("[\u0000-\u0009\u000b-\u001f\u007f-\u009f]")
 
 
 def clean_reason(reason: str | None) -> str | None:
@@ -155,7 +154,7 @@ def clean_reason(reason: str | None) -> str | None:
     nothing is left. .NET: `ApprovalDecision.CleanReason`. TypeScript: `cleanReason`."""
     if reason is None:
         return None
-    text = js_trim(_NOT_IN_A_REASON.sub("", reason))
+    text = js_trim(_CONTROL_IN_A_REASON.sub("", remove_hidden(reason)))
     if len(text) == 0:
         return None
     return text[:MAX_REASON_CHARS]
