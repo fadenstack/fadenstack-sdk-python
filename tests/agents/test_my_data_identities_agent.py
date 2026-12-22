@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from fadenstack.agents import data_rights
 from fadenstack.agents.agent import FadenstackAgent
 from fadenstack.agents.approvals import ApprovalDecision, ApprovalRequest
 from fadenstack.agents.builder import AgentBuilder, AppDescription
@@ -36,7 +37,7 @@ from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeReply
 
-from .agent_level_support import USERS, agent_for
+from .agent_level_support import USERS, agent_for, kept_id
 from .my_data_support import PROTECTOR, folder_of, seed_record, write
 
 APP_A = "Word add-in"
@@ -136,7 +137,7 @@ async def test_the_agent_records_the_server_it_connects_to_and_the_own_ai_record
     a = await anna(gw)
     await a.start()
 
-    with open(os.path.join(folder_of("user-1"), "apps", f"{APP_A}.json"), encoding="utf-8") as stream:  # noqa: ASYNC230
+    with open(os.path.join(folder_of(kept_id("user-1")), "apps", f"{APP_A}.json"), encoding="utf-8") as stream:  # noqa: ASYNC230
         record = json.load(stream)
     assert record["app"] == APP_A
     assert record["server"].rstrip("/") == gw.server_url.rstrip("/")
@@ -171,18 +172,42 @@ async def test_only_the_ticked_identity_loses_this_apps_data_the_others_keep_the
     assert chats_of("user-4", AGENT_B) == 4
 
 
+async def test_one_identity_that_cannot_go_does_not_stop_the_others_and_the_result_names_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = await anna(gateway())
+    await a.start()
+    seed_all()
+    ticked = await a.my_data_identities(DataScope.ALL_APPS)
+    in_use = next(i for i in ticked if i.folder == "user-2")
+    real = data_rights.remove_identity
+
+    def remove(identity: MyDataIdentity, *args: object) -> tuple[int, int]:
+        if identity.folder == in_use.folder:
+            raise PermissionError("in use")  # Windows: another app holds a file of it open
+        return real(identity, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(data_rights, "remove_identity", remove)
+    deletion = await a.delete_my_data(MyDataOptions(scope=DataScope.ALL_APPS, also_for=tuple(ticked)))
+
+    assert deletion.other_identities_removed == len(ticked) - 1
+    assert deletion.other_identities_left == (in_use,)
+    assert has("user-2")
+    assert not any(has(user) for user in ("standalone", "user-3", "user-4"))
+
+
 async def test_an_identity_a_fresh_listing_does_not_hold_is_refused_and_nothing_is_removed() -> None:
     a = await anna(gateway())
     await a.start()
     seed_all()
-    chats("user-1", AGENT_A, 2)
+    chats(kept_id("user-1"), AGENT_A, 2)
     listed = await a.my_data_identities(DataScope.THIS_APP)
     made = MyDataIdentity(folder="user-9", is_own_ai=False, chats=0)
 
     for bad, error in ((made, ValueError), ("u-2", TypeError), (None, TypeError)):
         with pytest.raises(error):
             await a.delete_my_data(MyDataOptions(scope=DataScope.ALL_APPS, also_for=(listed[0], bad)))  # type: ignore[arg-type]
-    assert chats_of("user-1", AGENT_A) == 2  # not even the identity in use, or the valid one before the refused one
+    assert chats_of(kept_id("user-1"), AGENT_A) == 2  # not even the identity in use, or the valid one before the refused one
     assert chats_of("standalone", AGENT_A) == 3
 
 

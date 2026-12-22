@@ -39,7 +39,7 @@ from fadenstack.client.logging import LogEvent, LogLevel
 from fadenstack.client.storage import paths
 from fadenstack.secrets import OwnerOnlyFileProtector, SecretProtectionError
 
-from .agent_level_support import agent_for, gateway_with
+from .agent_level_support import agent_for, gateway_with, kept_id
 
 SECRET_TEXT = "The merger with Contoso closes on Friday"
 
@@ -187,7 +187,7 @@ class TestTheTranscriptReachesTheDiskOnlyEncrypted:
 
         assert isinstance(agent.session_store, FileSessionStore)
         assert [e for e in logs.events if e.event_id == 2040] == []
-        assert len(list(Path(paths.user_folder("user-1"), "sessions").rglob("*.jsonl"))) == 1  # noqa: ASYNC240
+        assert len(list(Path(paths.user_folder(kept_id("user-1")), "sessions").rglob("*.jsonl"))) == 1  # noqa: ASYNC240
 
     async def test_a_store_the_host_passed_is_kept_even_without_encryption(self) -> None:
         logs = ListLogger()

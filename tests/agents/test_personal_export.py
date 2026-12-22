@@ -28,7 +28,7 @@ from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeReply
 
-from .agent_level_support import USERS, agent_for
+from .agent_level_support import USERS, agent_for, kept_id
 from .my_data_support import PROTECTOR, folder_of, write
 from .test_data_rights import seed_persons_files
 
@@ -70,10 +70,10 @@ async def exported(agent: FadenstackAgent) -> dict[str, str]:
 
 
 async def test_hands_over_every_database_of_the_person_without_a_secret_and_without_key_material() -> None:
-    seed_persons_files("user-1")
-    seed_persons_files("user-2")
-    write(folder_of("user-1"), "preferences/reasoning.json", '{"docs":"high-anna"}')
-    write(folder_of("user-2"), "preferences/reasoning.json", '{"docs":"high-ben"}')
+    seed_persons_files(kept_id("user-1"))
+    seed_persons_files(kept_id("user-2"))
+    write(folder_of(kept_id("user-1")), "preferences/reasoning.json", '{"docs":"high-anna"}')
+    write(folder_of(kept_id("user-2")), "preferences/reasoning.json", '{"docs":"high-ben"}')
     agent = await anna()
 
     files = await exported(agent)
@@ -93,19 +93,19 @@ async def test_hands_over_every_database_of_the_person_without_a_secret_and_with
 
 
 async def test_skips_a_database_that_does_not_exist_and_makes_none() -> None:
-    write(folder_of("user-1"), "skills/only/SKILL.md", "---\nname: only\ndescription: Only one.\n---\n")
+    write(folder_of(kept_id("user-1")), "skills/only/SKILL.md", "---\nname: only\ndescription: Only one.\n---\n")
     agent = await anna()
 
     files = await exported(agent)
 
     assert any("only" in name for name in files)
-    assert not os.path.exists(os.path.join(folder_of("user-1"), "mcp"))  # noqa: ASYNC240
-    assert not os.path.exists(os.path.join(folder_of("user-1"), "provenance"))  # noqa: ASYNC240
+    assert not os.path.exists(os.path.join(folder_of(kept_id("user-1")), "mcp"))  # noqa: ASYNC240
+    assert not os.path.exists(os.path.join(folder_of(kept_id("user-1")), "provenance"))  # noqa: ASYNC240
     await agent.dispose()
 
 
 async def test_hands_over_the_web_search_settings_and_never_the_sealed_brave_key_and_deleting_removes_them() -> None:
-    folder = folder_of("user-1")
+    folder = folder_of(kept_id("user-1"))
     write(folder, "preferences/web-search.json", '{"provider":"searxng","searxngUrl":"https://searx.example.org/"}')
     write(folder, "keys/web-search-brave.key", "SEALED-BRAVE-KEY")
     agent = await anna()
@@ -128,7 +128,7 @@ async def test_counts_a_row_that_is_not_plain_data_instead_of_throwing_and_never
     of the document. `_PersonsFiles.add_folder` (`data_rights.py` line 650) copies the files of `preferences` as they are, as
     .NET's export does (`DataRights.cs`); the plain-data check and the count belong to `read_personal_databases`
     (`personal_data.py`), which `build_export` uses for the export document only (`test_personal_data.py` has the case there)."""
-    folder = folder_of("user-1")
+    folder = folder_of(kept_id("user-1"))
     write(folder, "preferences/reasoning.json", '{"docs":"high"}')
     write(folder, "preferences/damaged.json", "{not json BLOBTEXT")
     write(folder, "preferences/nan.json", '{"a":NaN}')

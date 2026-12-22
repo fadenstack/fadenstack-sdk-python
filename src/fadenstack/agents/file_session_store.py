@@ -101,6 +101,11 @@ class FileSessionStore:
         self._on_problem = on_problem
         self._lock = asyncio.Lock()
 
+    @property
+    def root(self) -> str:
+        """Internal. The folder the store keeps its files in: an export reads it only when no link leads there. .NET: `Root`."""
+        return self._root
+
     def set_retention(self, retention: SessionRetention | None) -> None:
         """The limits the store prunes by; None is off: nothing is deleted. TypeScript: `setRetention`."""
         self._retention = lambda: retention

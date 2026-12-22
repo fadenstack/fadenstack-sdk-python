@@ -18,6 +18,7 @@ from fadenstack.agents.session_store import MemorySessionStore
 from fadenstack.client.auth.tokens import login_with_password
 from fadenstack.client.client import FadenstackClient
 from fadenstack.client.endpoints.endpoint import EndpointDialect, ModelEndpoint
+from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway, FakeUser
 from fadenstack.testing.fake_gateway import FakeModelRequest, FakeReply
 from fadenstack.testing.open_ai_fake import OpenAiFake
@@ -25,6 +26,14 @@ from fadenstack.testing.open_ai_fake import OpenAiFake
 from .my_data_support import PROTECTOR
 
 USERS = [FakeUser(email="anna@example.com", password="secret"), FakeUser(email="ben@example.com", password="secret")]
+
+FAKE_SERVER = "https://faden.test"
+"""The address the fake gateway answers for by default."""
+
+
+def kept_id(user: str = "user-1", server: str = FAKE_SERVER) -> str:
+    """The id the SDK keeps for a person of the fake gateway (`paths.server_user_id`): their folder's id."""
+    return paths.server_user_id(server, user)
 
 
 async def signed_in_as(gateway: FakeGateway, email: str = "anna@example.com", agent: str = "docs") -> FadenstackClient:

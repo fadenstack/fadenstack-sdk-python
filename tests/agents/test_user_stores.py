@@ -29,7 +29,7 @@ from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeModelRequest, FakeReply, last_tool_results
 
-from .agent_level_support import USERS, agent_for
+from .agent_level_support import USERS, agent_for, kept_id
 from .helpers import PAGE_CONTRACT, Pages
 from .my_data_support import PROTECTOR
 
@@ -92,7 +92,7 @@ async def test_keeps_sessions_and_what_was_allowed_always_in_the_users_own_folde
     await (await anna.start_session(ToolMode.ASK)).send("write")
     await anna.dispose()
 
-    assert kept_in(paths.user("user-1")) == ["approvals", "sessions"]
+    assert kept_in(paths.user(kept_id("user-1"))) == ["approvals", "sessions"]
     assert kept_in(paths.data_root()) == ["users"]
 
 
@@ -157,7 +157,7 @@ async def test_uses_a_store_the_host_passed_as_it_is_and_needs_no_start_for_it()
     assert agent.session_store is sessions
     assert agent.approval_store is approvals
     # The stores are the host's: the person's folder holds neither chats nor "Allow always".
-    assert [n for n in kept_in(paths.user("user-1")) if n in ("sessions", "approvals")] == []
+    assert [n for n in kept_in(paths.user(kept_id("user-1"))) if n in ("sessions", "approvals")] == []
     assert len(await agent.list_approvals()) == 1
 
 

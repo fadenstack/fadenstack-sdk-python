@@ -28,6 +28,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Protocol, cast
 from urllib.parse import urlsplit
 
+from fadenstack.agents import chat_removals
 from fadenstack.agents import person_folders as person_folders_of
 from fadenstack.agents.approval_store import FileApprovalStore
 from fadenstack.agents.store_support import dotnet_json, dotnet_time, parse_instant
@@ -262,6 +263,10 @@ class AppRecord:
     """The server the person's identity uses (the address the agent's client connects to, 0.3.1 and later; None for the person's
     own AI and for a record from before): how another identity's "Remove my data" names this one. Only an http or https address
     is kept."""
+    gateway: str | None = None
+    """The gateway address of that server (the client's `server_url`, 0.3.4 and later), which keys the person's folder. Another
+    app that does not know this app's API address still knows the record is its server's. An older SDK ignores it. .NET:
+    `Gateway`."""
     person_folders: tuple[str, ...] | None = None
     """The folders the app keeps for itself in the person's folder (`UsePersonFolders`, 0.3.1-rc.4 and later; the latest
     start's), so a removal from another identity or another app knows them. .NET: `PersonFolders`."""
@@ -281,6 +286,8 @@ def _record_json(record: AppRecord) -> str:
         members["displayNames"] = dict(record.display_names)
     if record.server is not None:
         members["server"] = record.server
+    if record.gateway is not None:
+        members["gateway"] = record.gateway
     if record.person_folders is not None:
         members["personFolders"] = list(record.person_folders)
     if record.exported_folders is not None:
@@ -317,6 +324,7 @@ def _record_of(text: bytes, key: str) -> AppRecord | None:
         last_seen=parse_instant(last) if isinstance(last, str) else None,
         display_names=clean_display_names(row.get("displayNames")),
         server=clean_server_url(row.get("server")),
+        gateway=clean_server_url(row.get("gateway")),
         person_folders=_strings_or_none(folders),
         exported_folders=_strings_or_none(exported),
     )
@@ -366,6 +374,7 @@ def _merged(
     *,
     display_names: AppDisplayNames | None,
     server: str | None,
+    gateway: str | None = None,
 ) -> AppRecord:
     agents = list(old.agents) if old is not None else []
     if agent not in agents:
@@ -380,6 +389,7 @@ def _merged(
         last_seen=now,
         display_names=names,
         server=address,
+        gateway=clean_server_url(gateway) or (old.gateway if old is not None else None),
         person_folders=old.person_folders if old is not None else None,
         exported_folders=old.exported_folders if old is not None else None,
     )
@@ -395,13 +405,15 @@ def try_record(
     server: str | None = None,
     person_folders: Sequence[str] | None = None,
     exported_folders: Sequence[str] | None = None,
+    gateway: str | None = None,
 ) -> None:
     """Records that `app` ran `agent` for the person. Never fails the start: a record that cannot be written leaves the app to be
-    inferred from its data, which keeps the shared data (the safe side). `server` is the address the app's client connects to
-    (only an http or https address is kept; None keeps what an earlier start recorded). .NET: `MyDataApps.TryRecord`."""
+    inferred from its data, which keeps the shared data (the safe side). `server` is the address the app's client connects to,
+    and `gateway` the server's gateway address (only an http or https address is kept; None keeps what an earlier start
+    recorded). .NET: `MyDataApps.TryRecord`."""
     try:
         path = path_of(person_folder, app)
-        merged = _merged(_read_record(path, app), app, agent, now, display_names=display_names, server=server)
+        merged = _merged(_read_record(path, app), app, agent, now, display_names=display_names, server=server, gateway=gateway)
         folders = person_folders_of.valid(person_folders)  # the latest start says which folders the app keeps now
         lowered = {name.lower() for name in folders}
         exported = [name for name in person_folders_of.valid(exported_folders) if name.lower() in lowered]
@@ -412,6 +424,7 @@ def try_record(
             last_seen=merged.last_seen,
             display_names=merged.display_names,
             server=merged.server,
+            gateway=merged.gateway,
             person_folders=tuple(folders) if folders else None,
             exported_folders=tuple(exported) if exported else None,
         )
@@ -431,6 +444,8 @@ class AppRecords(Protocol):
         now: datetime,
         display_names: AppDisplayNames | None = None,
         server: str | None = None,
+        *,
+        gateway: str | None = None,
     ) -> None:
         """Records that `app` ran `agent` for the person (a new record, or the agent added and the time moved)."""
         ...
@@ -455,8 +470,12 @@ class MemoryAppRecords:
         now: datetime,
         display_names: AppDisplayNames | None = None,
         server: str | None = None,
+        *,
+        gateway: str | None = None,
     ) -> None:
-        self._records[app] = _merged(self._records.get(app), app, agent, now, display_names=display_names, server=server)
+        self._records[app] = _merged(
+            self._records.get(app), app, agent, now, display_names=display_names, server=server, gateway=gateway
+        )
 
     async def list(self) -> list[AppRecord]:
         return list(self._records.values())
@@ -480,8 +499,10 @@ class FileAppRecords:
         now: datetime,
         display_names: AppDisplayNames | None = None,
         server: str | None = None,
+        *,
+        gateway: str | None = None,
     ) -> None:
-        try_record(self._folder, app, agent, now, display_names=display_names, server=server)
+        try_record(self._folder, app, agent, now, display_names=display_names, server=server, gateway=gateway)
 
     async def list(self) -> list[AppRecord]:
         return list(_records(self._folder).values())
@@ -625,23 +646,45 @@ def remove_app_data(person_folder: str, this_app: str, plan: MyDataPlan) -> tupl
     """Removes what `plan` takes from the person's folder and says how many items went and how many app folders were left: each
     own agent's sessions and "Allow always", its thinking level, this app's own folders, this app's record; with
     `plan.shared_goes`, the whole folder. The approvals' seal key goes once no approvals are left. An app folder that cannot go
-    (a file in use) is counted as left and the rest still goes. .NET: `MyDataApps.Remove`."""
+    (a file in use) is counted as left and the rest still goes; so is what a link in the person's folder leads to: it may be
+    another person's data, so nothing is removed through one (`person_folders.link_on`; OWASP ASVS 5.0 V5.3.2). .NET:
+    `MyDataApps.Remove`."""
     if plan.shared_goes:
         return person_folders_of.remove_whole(person_folder, plan.all_folders)
+    chat_removals.removing(person_folder, plan.own_agents)
+    if person_folders_of.is_link(person_folder):
+        return 0, 1  # the person's folder is itself a link: nothing behind it is this person's for certain
     removed, left = person_folders_of.remove(person_folder, plan.own_folders)
+    linked: set[str] = set()
+
+    def reached(*parts: str) -> bool:
+        link = person_folders_of.link_on(person_folder, *parts)
+        if link is None:
+            return True
+        linked.add(link)
+        return False
+
     for agent in plan.own_agents:
         safe = paths.safe_name(agent)
         sessions = os.path.join(person_folder, "sessions", safe)
-        if os.path.isdir(sessions):
+        if reached("sessions", safe) and os.path.isdir(sessions):
             paths.delete_under_data(sessions)
             removed += 1
-        removed += _delete_file(os.path.join(person_folder, "approvals", safe + ".json"))
-    removed += forget_reasoning(os.path.join(person_folder, "preferences", "reasoning.json"), plan.own_agents)
-    removed += _delete_file(path_of(person_folder, this_app))
+        if reached("approvals", safe + ".json"):
+            removed += _delete_file(os.path.join(person_folder, "approvals", safe + ".json"))
+    if reached("preferences", "reasoning.json"):
+        removed += forget_reasoning(os.path.join(person_folder, "preferences", "reasoning.json"), plan.own_agents)
+    record = path_of(person_folder, this_app)
+    if reached(os.path.basename(os.path.dirname(record)), os.path.basename(record)):
+        removed += _delete_file(record)
     approvals = os.path.join(person_folder, "approvals")
-    if os.path.isdir(approvals) and not any(name.endswith(".json") for name in os.listdir(approvals)):
+    if (
+        reached("approvals", FileApprovalStore.SEAL_KEY_NAME)
+        and os.path.isdir(approvals)
+        and not any(name.endswith(".json") for name in os.listdir(approvals))
+    ):
         removed += _delete_file(os.path.join(approvals, FileApprovalStore.SEAL_KEY_NAME))
-    return removed, left
+    return removed, left + len(linked)
 
 
 def agents_with_data(person_folder: str) -> list[str]:

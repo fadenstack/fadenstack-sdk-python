@@ -329,6 +329,11 @@ class FadenstackAgent:
         self._starting = asyncio.Lock()
         # The stores the host did not pass: in the signed-in user's own folder (`user_data_folder`).
         self._sessions: SessionStore | None = None
+        self._chats_folder: str | None = None
+        self._notices_shown: set[str] = set()
+        """The notice flags the app showed in this run: told, and still true until acknowledged."""
+        self._notices_acknowledged: set[str] = set()
+        """The notice flags the person acknowledged in this run: false from then on, even where the flag could not go."""
         self._approval_store: ApprovalStore | None = None
         self._stores_for: str | None = None
         self._reasoning_store: ReasoningStore | None = None
@@ -648,23 +653,73 @@ class FadenstackAgent:
 
     @property
     def earlier_data_set_aside(self) -> bool:
-        """True when the SDK set earlier data of this person's id aside, and the app has not yet shown that to the person. It
-        happens when an older version kept the data of two ids in one folder, or a folder could not be told to belong to this
-        id. The SDK moved that folder as it was, without opening it, and started a fresh one. Check it after `start`, show a
-        notice once, then call `acknowledge_earlier_data_set_aside`. False when nobody is signed in, or when nothing was set
-        aside. .NET: `EarlierDataSetAside`."""
-        principal = self._profile.principal if self._profile is not None else None
-        return principal is not None and os.path.isfile(person_folders.notice_file(paths.user_folder(principal.user_id)))
+        """True when the SDK set earlier data of this person's id aside, and the person has not yet acknowledged it. It happens
+        when an older version kept the data of two ids in one folder, or a folder could not be told to belong to this id. The
+        SDK moved that folder as it was, without opening it, and started a fresh one. Check it after `start`, show the notice,
+        call `earlier_data_shown`, and call `acknowledge_earlier_data_set_aside` when the person dismisses it. Until the app
+        has shown it, a new start shows it again. False when nobody is signed in, or when nothing was set aside. .NET:
+        `EarlierDataSetAside`."""
+        return self._notice_open(self._notice_flag(person_folders.notice_file))
 
     def acknowledge_earlier_data_set_aside(self) -> None:
-        """Says the person has seen the notice (`earlier_data_set_aside`): removes the flag, so the property is false from now on.
-        It does nothing when there is no flag, and it never touches the set-aside folder. .NET:
-        `AcknowledgeEarlierDataSetAside`."""
+        """Says the person has seen the notice (`earlier_data_set_aside`): it counts as shown (`earlier_data_shown`), and the
+        property is false for the rest of this run. It does nothing when there is no notice, and it never touches the
+        set-aside folder. .NET: `AcknowledgeEarlierDataSetAside`."""
+        self._acknowledge(self._notice_flag(person_folders.notice_file))
+
+    @property
+    def earlier_data_other_address(self) -> bool:
+        """True when this person's id has earlier data on this device that another server address keeps, and the person has not
+        yet acknowledged it: the folder an earlier version kept for this id names only other servers, or the same id has a
+        folder of another server address. The SDK did not open it and keeps it apart; "Remove my data" offers it, named by that
+        server's address. Check it after `start`, show the notice, call `earlier_data_shown`, and call
+        `acknowledge_earlier_data_other_address` when the person dismisses it. Until the app has shown it, a new start shows it
+        again. False when nobody is signed in, or when there is none. .NET: `EarlierDataOtherAddress`."""
+        return self._notice_open(self._notice_flag(person_folders.other_address_notice_file))
+
+    def acknowledge_earlier_data_other_address(self) -> None:
+        """Says the person has seen the notice (`earlier_data_other_address`): it counts as shown (`earlier_data_shown`), and the
+        property is false for the rest of this run. It does nothing when there is no notice, and it never touches the other
+        server's data. .NET: `AcknowledgeEarlierDataOtherAddress`."""
+        self._acknowledge(self._notice_flag(person_folders.other_address_notice_file))
+
+    def earlier_data_shown(self) -> None:
+        """The app has shown the notices (`earlier_data_set_aside`, `earlier_data_other_address`): each counts as told, and a new
+        start shows a notice only for earlier data found since. They stay true for this run until the person acknowledges
+        them. So a notice is told when the person sees it, not when the SDK finds the data: a start the app ends before it drew
+        the notice loses none (Compliance, 22 Dec 2026). Where the flag cannot be removed, the notice shows again at the next
+        start. TypeScript: `earlierDataShown`."""
+        for flag in (
+            self._notice_flag(person_folders.notice_file),
+            self._notice_flag(person_folders.other_address_notice_file),
+        ):
+            if self._notice_open(flag):
+                self._told(flag)
+
+    def _notice_flag(self, of: Callable[[str], str]) -> str | None:
+        """The path of a notice flag in the signed-in person's folder; None when nobody is signed in."""
         principal = self._profile.principal if self._profile is not None else None
-        if principal is None:
+        return None if principal is None else of(paths.user_folder(principal.user_id))
+
+    def _notice_open(self, flag: str | None) -> bool:
+        return (
+            flag is not None and flag not in self._notices_acknowledged and (flag in self._notices_shown or os.path.isfile(flag))
+        )
+
+    def _told(self, flag: str | None) -> None:
+        """Marks a notice told: its flag goes, so a new start does not show it again."""
+        if flag is None:
             return
-        with contextlib.suppress(OSError):  # gone already, or it could not be removed: the notice shows again at the next start
-            os.remove(person_folders.notice_file(paths.user_folder(principal.user_id)))
+        self._notices_shown.add(flag)
+        with contextlib.suppress(OSError):  # it could not be removed: the notice shows again at the next start
+            os.remove(flag)
+
+    def _acknowledge(self, flag: str | None) -> None:
+        if flag is None:
+            return
+        if self._notice_open(flag):
+            self._told(flag)  # acknowledging counts as shown
+        self._notices_acknowledged.add(flag)
 
     @property
     def is_started(self) -> bool:
@@ -1072,11 +1127,14 @@ class FadenstackAgent:
         else:
             self._reasoning_store = FileReasoningStore(folder("preferences"))
         self._retention_store = MemoryChatRetentionStore() if host_has_both else FileChatRetentionStore(folder("preferences"))
+        self._chats_folder = None
         if settings.sessions is None:
             # A transcript is personal data: it goes to disk only encrypted.
             if (protector if protector is not None else default_protector()).encrypts:
+                sessions = folder("sessions")
+                self._chats_folder = os.path.dirname(sessions)
                 self._sessions = FileSessionStore(
-                    folder("sessions"),
+                    sessions,
                     protector,
                     None,
                     settings.logger,
@@ -1165,6 +1223,13 @@ class FadenstackAgent:
                 with contextlib.suppress(Exception):
                     await protected(picks.set(self.slug, level))
         return self.reasoning
+
+    @property
+    def chats_folder(self) -> str | None:
+        """Internal. The folder whose removal takes this agent's chats (`chat_removals`): the person's folder, or the data root
+        from a server that names no user. None with a store the host passed or one in memory: a removal leaves it. .NET:
+        `ChatsFolder`."""
+        return self._chats_folder
 
     @property
     def session_store(self) -> SessionStore:
@@ -1592,7 +1657,9 @@ class FadenstackAgent:
             return
         with contextlib.suppress(Exception):
             # The server too (where its sign-in is kept), so another identity's "Remove my data" can name this one and forget that
-            # sign-in (0.3.1); none for the own AI.
+            # sign-in (0.3.1); none for the own AI. And its gateway address, which keys the person's folder: another app that does
+            # not know this app's API address still knows the record is its server's.
+            client = self.server_client
             await protected(
                 self._app_records.record(
                     self.app_name,
@@ -1600,6 +1667,7 @@ class FadenstackAgent:
                     self.clock(),
                     self._recorded_display_names(agent_name),
                     clean_server_url(self._sign_in_server()),
+                    gateway=clean_server_url(str(client.options.server_url)) if client is not None else None,
                 )
             )
 
@@ -1616,8 +1684,9 @@ class FadenstackAgent:
         Afterwards the stores start empty. It does not sign out (that is the host's call). It leaves stores the host passed to
         their owner -- they may hold other people's data -- but says so in the result, so a host never believes a person's data
         gone that its own store still keeps. What the server keeps is for its operator to erase. `options.also_for` names other
-        identities (from `my_data_identities`) whose data in the same scope goes too. .NET: `DeleteMyDataAsync`. TypeScript:
-        `deleteMyData`."""
+        identities (from `my_data_identities`) whose data in the same scope goes too. One that could not be removed as a whole
+        does not stop the rest: it is in `other_identities_left`. An answer still running at the removal goes on on the screen,
+        but it does not write its chat again. .NET: `DeleteMyDataAsync`. TypeScript: `deleteMyData`."""
         scope = options.scope if options is not None else DataScope.THIS_APP
         also_for = options.also_for if options is not None else ()
         await self.start()

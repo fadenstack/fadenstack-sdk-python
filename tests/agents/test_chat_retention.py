@@ -54,7 +54,7 @@ from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeReply
 
-from .agent_level_support import SLUG, USERS, agent_for, file_exists, standalone_agent
+from .agent_level_support import SLUG, USERS, agent_for, file_exists, kept_id, standalone_agent
 from .my_data_support import PROTECTOR
 
 
@@ -265,7 +265,7 @@ async def test_the_memory_store_keeps_the_choice_for_the_run() -> None:
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 STANDALONE = "standalone"
-GOVERNED = "user-1"
+GOVERNED = kept_id("user-1")
 
 
 def seed_folder(user: str) -> str:

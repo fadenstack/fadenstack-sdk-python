@@ -76,7 +76,7 @@ async def test_governed_after_the_agent_started_the_governed_persons_folder() ->
     await module.store.add(standard("annas"))
     await (await agent.start_session()).send("Hi")
 
-    assert os.listdir(skills_folder("user-1")) == ["annas"]
+    assert os.listdir(skills_folder(paths.server_user_id("https://faden.test", "user-1"))) == ["annas"]
     assert "annas" in module.skill_names
     await agent.dispose()
 
@@ -90,7 +90,7 @@ async def test_governed_with_local_skills_off_the_module_still_knows_the_person_
     assert module.store is not None
 
     await module.store.add(standard("annas"))  # an editor can work on the person's skills
-    assert os.listdir(skills_folder("user-1")) == ["annas"]
+    assert os.listdir(skills_folder(paths.server_user_id("https://faden.test", "user-1"))) == ["annas"]
     await (await agent.start_session()).send("Hi")
 
     assert module.instructions is None

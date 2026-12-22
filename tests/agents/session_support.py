@@ -180,6 +180,7 @@ class StubAgent:
         self.app_name = "test"
         self.store = HeldStore()
         self.session_store = self.store
+        self.chats_folder: str | None = None  # a store of the host's own: a removal leaves it
         self.reporter = CountingReporter()
         self.audit = RecordingAudit()
         self.chat = chat

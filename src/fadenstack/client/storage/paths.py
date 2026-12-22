@@ -11,7 +11,8 @@ from __future__ import annotations
 import ntpath
 import os
 import posixpath
-import shutil
+import re
+import stat
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -21,10 +22,12 @@ from types import TracebackType
 from typing import Final
 
 from fadenstack.client.storage import person_folders
+from fadenstack.client.storage.servers import SERVER_KEY_LENGTH, server_key
 from fadenstack.secrets import owner_only
 
 __all__ = [
     "GOVERNED_MARKER",
+    "SERVER_USER_PREFIX",
     "STANDALONE_USER_ID",
     "Os",
     "Roots",
@@ -39,6 +42,7 @@ __all__ = [
     "logs",
     "resolve",
     "safe_name",
+    "server_user_id",
     "set_fallback_root_for_tests",
     "set_root_for_tests",
     "settings_root",
@@ -259,9 +263,24 @@ def data(*parts: str) -> str:
 def user(user_id: str, *parts: str) -> str:
     """A folder of one user's own content (`data_root()/users/<user>/...`), created, owner only. The first time in a process for
     a person it gets their folder ready (`person_folders.prepare`): one folder per exact id, and a folder two ids may share is set
-    aside unopened. .NET: `User`."""
+    aside unopened. A server's person (`server_user_id`) gets the folder of that server: see `user_segment`. .NET: `User`."""
     root = data_root()
-    person_folders.prepare(root, user_id, user_segment(user_id), legacy_user_segment(user_id), is_plain_id(user_id))
+    server = _split_server_user_id(user_id)
+    if server is None:
+        person_folders.prepare(root, user_id, user_segment(user_id), legacy_user_segment(user_id), is_plain_id(user_id))
+    else:
+        key, raw = server
+        governed = governed_user_id(raw)
+        person_folders.prepare_server_person(
+            root,
+            user_id,
+            governed_id=governed,
+            key=key,
+            new=_server_segment(key, raw),
+            earlier=_segment(governed),
+            legacy_segment=legacy_user_segment(governed),
+            plain=is_plain_id(governed),
+        )
     return _ensure(root, ("users", user_segment(user_id), *parts))
 
 
@@ -297,6 +316,27 @@ GOVERNED_MARKER: Final = "governed:"
 `GovernedMarker`."""
 
 
+SERVER_USER_PREFIX: Final = "s."
+"""What `server_user_id` puts in front of a server's user id, with the server's key and a dot."""
+
+_SERVER_USER_ID: Final = re.compile(rf"s\.([0-9a-f]{{{SERVER_KEY_LENGTH}}})\.(.+)", re.DOTALL)
+
+
+def server_user_id(server: str, user_id: str) -> str:
+    """The id the SDK keeps for a person a server signed in (`AgentPrincipal.user_id`): `s.<key>.<user id>`, with the key of the
+    server's address, `server_url` (`servers.server_key`), and the user id exactly as the server gave it. Two servers that give
+    the same user id get two ids, and so two folders (OWASP ASVS 5.0 V8.2.2). Raises `ValueError` for an address that is not an
+    http or https URL. The id stays on the device: what goes to a server is its own user id. .NET:
+    `FadenstackPaths.ServerUserId`."""
+    return f"{SERVER_USER_PREFIX}{server_key(server)}.{user_id}"
+
+
+def _split_server_user_id(user_id: str) -> tuple[str, str] | None:
+    """The key and the server's own user id of a `server_user_id`; None for any other id."""
+    match = _SERVER_USER_ID.fullmatch(user_id)
+    return None if match is None else (match.group(1), match.group(2))
+
+
 def governed_user_id(user_id: str) -> str:
     """The user id of a person a governed server named, as the SDK keeps it. The standalone folder is `users/standalone/`; a
     server that names a user `standalone` (any case: Windows and macOS do not tell them apart) would get it and the person's
@@ -329,11 +369,33 @@ def _hashed_or_plain(identifier: str) -> str:
 
 
 def user_segment(user_id: str) -> str:
-    """The folder name of a user below `users/`. A plain id (`is_plain_id`) is its own name. Any other id gets `h.`, the first 20
-    lowercase hex characters of the SHA-256 of the id exactly as given (UTF-8), a dot, and its `safe_name` cut to 64 characters (a
-    space left at the end becomes `_`): one folder per exact id, so ids that differ only in letter case, or in a dot against an
-    underscore, never share one. An id that starts with `GOVERNED_MARKER` gets `governed.` and the same rule applied to the
-    rest. No plain id has a dot, so no name here equals another id's. .NET: `UserSegment` (internal)."""
+    """The folder name of a user below `users/`. For a server's person (`server_user_id`): `s.<key>.` and the rule below
+    applied to the server's user id, unless the person's earlier folder (the rule below applied to `governed_user_id` of that
+    id) holds only app records that name this server: then that folder, kept in place (decided once per process,
+    `person_folders.server_folder`).
+
+    For any other id: a plain id (`is_plain_id`) is its own name. Any other id gets `h.`, the first 20 lowercase hex characters
+    of the SHA-256 of the id exactly as given (UTF-8), a dot, and its `safe_name` cut to 64 characters (a space left at the end
+    becomes `_`): one folder per exact id, so ids that differ only in letter case, or in a dot against an underscore, never
+    share one. An id that starts with `GOVERNED_MARKER` gets `governed.` and the same rule applied to the rest. No plain id has
+    a dot, so no name here equals another id's. .NET: `UserSegment` (internal)."""
+    server = _split_server_user_id(user_id)
+    if server is not None:
+        key, raw = server
+        users = os.path.join(data_root(), "users")
+        governed = governed_user_id(raw)
+        return person_folders.server_folder(
+            users, _server_segment(key, raw), _segment(governed), key, person_folders.sha256_hex(governed), earlier_id=governed
+        )
+    return _segment(user_id)
+
+
+def _server_segment(key: str, raw: str) -> str:
+    """The folder name of a server's person: `s.<key>.` and the plain or hashed name of the server's user id."""
+    return f"{SERVER_USER_PREFIX}{key}.{_hashed_or_plain(raw)}"
+
+
+def _segment(user_id: str) -> str:
     if user_id.startswith(GOVERNED_MARKER):
         return "governed." + _hashed_or_plain(user_id[len(GOVERNED_MARKER) :])
     return _hashed_or_plain(user_id)
@@ -347,17 +409,67 @@ def legacy_user_segment(user_id: str) -> str:
     return safe_name(user_id)
 
 
+_REPARSE_POINT: Final = 0x400
+"""FILE_ATTRIBUTE_REPARSE_POINT: a junction, a symbolic link or another reparse point on Windows."""
+
+
 def delete_under_data(folder: str | os.PathLike[str]) -> bool:
     """Deletes a folder with all it holds, if it exists; True when it did. Only a folder strictly below `data_root()` is
-    deleted -- anything else, the root itself included, is refused (`ValueError`). .NET: `DeleteUnderData` (internal)."""
+    deleted -- anything else, the root itself included, is refused (`ValueError`). Each folder is listed exactly and no link is
+    ever followed: a symbolic link or, on Windows, any reparse point (a junction too) goes as itself, never what it leads to.
+    So is `folder` when it is one (OWASP ASVS 5.0 V5.3.2). .NET: `DeleteUnderData` (internal)."""
     full = os.path.abspath(folder)
     root = os.path.abspath(data_root())
     if not _is_within(root, full) or _same(root.rstrip(os.sep), full.rstrip(os.sep)):
         raise ValueError(f"Only a folder below the data root ({root}) can be deleted.")
+    if _is_link(full):
+        if not os.path.isdir(full):
+            return False  # a link to a file, or to nothing: not a folder of the person's
+        _remove_link(full)
+        return True
     if not os.path.isdir(full):
         return False
-    shutil.rmtree(full)
+    _remove_tree(full)
     return True
+
+
+def _is_link(path: str) -> bool:
+    """A symbolic link, or on Windows any reparse point (a junction too); False when there is nothing there."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(status.st_mode) or bool(getattr(status, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def _remove_link(path: str) -> None:
+    """Removes a link itself: on Windows `RemoveDirectory` takes a junction or a link to a folder, not what it leads to;
+    elsewhere unlink does."""
+    if sys.platform == "win32" and os.path.isdir(path):
+        os.rmdir(path)
+    else:
+        os.remove(path)
+
+
+def _remove_tree(folder: str) -> None:
+    """Removes `folder` and all below it, deepest first, without recursion: each folder is listed exactly (`os.scandir`), a
+    link in it goes as itself, a folder in it is listed in turn, and the rest are files. Raises `OSError` for what cannot go."""
+    pending: list[tuple[str, bool]] = [(folder, False)]
+    while pending:
+        current, listed = pending.pop()
+        if listed:
+            os.rmdir(current)
+            continue
+        pending.append((current, True))
+        with os.scandir(current) as scanned:
+            entries = [entry.path for entry in scanned]
+        for path in entries:
+            if _is_link(path):
+                _remove_link(path)
+            elif os.path.isdir(path):
+                pending.append((path, False))
+            else:
+                os.remove(path)
 
 
 def _fold(path: str) -> str:
