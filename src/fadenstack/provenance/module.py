@@ -8,7 +8,9 @@ Python adaptations: `ProvenanceOptions` is the keyword-only parameters of `prove
 `local_backend`; the tool service's key is `PROVENANCE` and its Protocol is `Provenance` (TypeScript has one name for both),
 and `provenance_of` is `provenanceOf`. PARITY: TypeScript's one-time `console.warn` for a local policy option that would loosen
 the server's is a warning of the `fadenstack.provenance` logger (a Python warning would fail a test run that turns warnings into
-errors). The local backend's context has no principal (the device's key and records are the standalone user's, as in .NET).
+errors). The local backend's context has no principal: the device's key and records are the standalone user's for the person's
+own AI, and for an agent of a server that an app passes the device backend for, those of the person the server signed in
+(`LocalProvenanceBackend.for_person`), as in .NET.
 `Provenance.policy()` returns the policy with every field set, as a `ProvenancePolicy`. A call that has no `signal` is stopped
 by cancelling its task; a policy read or a copy that fails is as TypeScript's.
 """
@@ -16,6 +18,7 @@ by cancelling its task; a policy read or a copy that fails is as TypeScript's.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
@@ -44,15 +47,17 @@ from fadenstack.client import (
     EditKind,
     EndpointMarking,
     EndpointServer,
-    FadenstackApiError,
     PlacementReport,
     ProvenancePolicy,
     ReceiptNote,
+    RecordRequest,
+    SignedRecord,
 )
 from fadenstack.client.chat import EndpointMarkingUpdate, ReceiptUpdate, ToolCallsUpdate
 from fadenstack.client.provenance.contract import SystemInfo
 from fadenstack.provenance.backend import ServerBackend
 from fadenstack.provenance.content import is_code, is_label, length_class, tokens_of
+from fadenstack.provenance.kept_policies import FileKeptPolicies, KeptPolicies, MemoryKeptPolicies, policy_server_key
 from fadenstack.provenance.local_backend import LocalProvenanceBackend, LocalProvenanceOptions
 from fadenstack.provenance.markers.html_attribute import HtmlAttributeMarker
 from fadenstack.provenance.markers.http_header import HttpHeaderMarker
@@ -70,6 +75,7 @@ from fadenstack.provenance.pipeline import (
     ProvenanceEntryTypes,
     ProvenanceRefusedError,
     ProvenanceUnmarkedError,
+    marking_switched_off,
     place_content,
 )
 from fadenstack.provenance.policy import tighten_policy
@@ -160,6 +166,7 @@ def provenance_module(
     backend: ProvenanceBackend | None = None,
     local_backend: LocalProvenanceOptions | None = None,
     policy: ProvenancePolicy | None = None,
+    kept_policies: KeptPolicies | None = None,
     development: bool = False,
     tokenizer: Callable[[str], int] | None = None,
     strings: MarkStringsOption | None = None,
@@ -171,10 +178,15 @@ def provenance_module(
     (`VisibleLabelMarker`) is always used; without one, the built-in label is used while the policy asks for a label.
     `classifier`: decides the edit kind for your domain (`similarity_classifier()`). `enrichers`: add your own non-personal facts
     to the records. `observers`: see every placement. `backend`: where policies, signatures and reports go; by default the
-    agent's server, or the device for an agent without one (a standalone agent: `LocalProvenanceBackend`). `local_backend`: how
+    agent's server, or the device for an agent without one (a standalone agent: `LocalProvenanceBackend`); a
+    `LocalProvenanceBackend` given here for an agent of a server keeps that agent's records and key in the folder of the person
+    the server signed in (`for_person`), and signs nothing while the server names no person. `local_backend`: how
     the device's own backend works for an agent without a server: the time-stamp authority, or none; the log's size. The
     machine policy may switch time-stamping off. .NET: `UseLocalBackend`. `policy`: local policy: it can only tighten the
-    server's (refuse, a lower threshold, fewer exempt kinds, a label). `development`: a tool that declares content (`output`) and
+    server's (refuse, a lower threshold, fewer exempt kinds, a label). `kept_policies`: where the last marking rule each server
+    gave is kept, for when it cannot be read (056); by default a file in the signed-in person's folder, or memory for a server
+    that names no person; a store given here is the host's: "Remove my data" calls its `clear()` where it has one. 0.3.4.
+    TypeScript: `keptPolicies`. `development`: a tool that declares content (`output`) and
     does not place it through `place()` fails, instead of only being recorded; off by default (a marker that raises is recorded,
     `failed: <error>`, in either mode). `tokenizer`: counts a text's tokens for the short-text threshold; four characters a token
     without one. `strings`: the texts the built-in markers write (the HTML title, the visible label), in the user's language."""
@@ -187,6 +199,7 @@ def provenance_module(
             backend=backend,
             local_backend=local_backend,
             policy=policy,
+            kept_policies=kept_policies,
             development=development,
             tokenizer=tokenizer,
             strings=strings,
@@ -203,6 +216,7 @@ class _Options:
     backend: ProvenanceBackend | None
     local_backend: LocalProvenanceOptions | None
     policy: ProvenancePolicy | None
+    kept_policies: KeptPolicies | None
     development: bool
     tokenizer: Callable[[str], int] | None
     strings: MarkStringsOption | None
@@ -220,6 +234,8 @@ class _ProvenanceModule:
         builder.add_tool_stage(StageOrder.PROVENANCE, _CheckingStage())
         builder.add_tool_service(PROVENANCE, lambda call: _CallProvenance(state, call))
         builder.use_answer_copy_marker(lambda host: _CopyMarker(state, host))
+        # "Remove my data" took the person's kept rules with their folder: what the module holds of them in memory goes too.
+        builder.add_my_data_removal(lambda _scope: state.forget())
 
 
 _POLICY_TTL: Final = 5 * 60.0
@@ -259,14 +275,72 @@ class _ModuleState:
             development=options.development,
         )
         self.last_report_error: BaseException | None = None
+        self.policy_unread = False
+        """The rule could not be read, and none was kept for this server: the contract's defaults apply, with the signed record
+        required (056)."""
         self._backend: ProvenanceBackend | None = None
-        self._policy: tuple[ProvenancePolicy, float] | None = None
+        self._policy: _Rule | None = None
         self._loading: asyncio.Task[ProvenancePolicy] | None = None
+        self._kept: tuple[KeptPolicies, str] | None = None
+        """The kept rules of the person signed in, and that person."""
+        self._person: str | None = None
+        """The person the state is for (tenant and user); None before the first call."""
+
+    async def forget(self) -> None:
+        """After "Remove my data": the rule in use goes, and the kept rules: the module's went with the person's folder; a host's
+        own store is cleared where it can be (`clear`), else it stays the host's. The backend the module made goes too; a host's
+        own backend stays the host's. TypeScript: `ModuleState.forget`."""
+        self._drop_person()
+        clear = getattr(self.options.kept_policies, "clear", None)
+        if clear is not None:
+            await clear()
+
+    def _drop_person(self) -> None:
+        """What belongs to the person signed in: the rule in use, the backend the module made or took for them, the kept rules'
+        store."""
+        self._backend = None
+        self._policy = None
+        self.policy_unread = False
+        if self._kept is not None:
+            _close(self._kept[0])
+        self._kept = None
+
+    def _settle_person(self, call: ToolServiceCall) -> None:
+        """Another person signed in (the profile's principal changed): nothing of the last one's is used for them. ASVS 5.0
+        V8.2.2 (data per user)."""
+        person = _person_of(call)
+        if self._person is not None and self._person != person:
+            self._drop_person()
+        self._person = person
+
+    def _kept_policies(self, call: ToolServiceCall) -> KeptPolicies:
+        """The kept rules of the person signed in: a file in their own folder; memory for a server that names no person."""
+        if self.options.kept_policies is not None:
+            return self.options.kept_policies
+        person = _person_of(call)
+        if self._kept is None or self._kept[1] != person:
+            if self._kept is not None:
+                _close(self._kept[0])
+            principal = call.agent.profile.principal
+            policies: KeptPolicies = (
+                FileKeptPolicies(principal.user_id) if principal is not None and principal.user_id else MemoryKeptPolicies()
+            )
+            self._kept = (policies, person)
+        return self._kept[0]
 
     def backend(self, call: ToolServiceCall) -> ProvenanceBackend:
+        self._settle_person(call)
         if self._backend is None:
-            if self.options.backend is not None:
-                self._backend = self.options.backend
+            given = self.options.backend
+            if isinstance(given, LocalProvenanceBackend) and call.agent.connection != AgentConnection.STANDALONE:
+                # The device backend for an agent of a server: its records and key go to the folder of the person the server
+                # signed in, never into the standalone person's. ASVS 5.0 V8.2.2 (data per user).
+                principal = call.agent.profile.principal
+                if principal is None or not principal.user_id:
+                    return _NoPerson(given)  # not kept: the server may name the person later
+                self._backend = given.for_person(principal.user_id)
+            elif given is not None:
+                self._backend = given
             elif call.agent.connection == AgentConnection.STANDALONE:
                 self._backend = self._local(call)
             else:
@@ -278,8 +352,9 @@ class _ModuleState:
         return LocalProvenanceBackend(self.options.local_backend, _LocalContext(agent))
 
     async def policy(self, call: ToolServiceCall) -> ProvenancePolicy:
-        if self._policy is not None and time.monotonic() < self._policy[1]:
-            return self._policy[0]
+        self._settle_person(call)
+        if self._policy is not None and time.monotonic() < self._policy.until:
+            return self._policy.value
         if self._loading is None:
             self._loading = asyncio.ensure_future(self._load(call))
         loading = self._loading
@@ -290,21 +365,90 @@ class _ModuleState:
                 self._loading = None
 
     async def _load(self, call: ToolServiceCall) -> ProvenancePolicy:
+        backend = self.backend(call)
+        # Kept per server (the agent's server and agent); an agent without a server reads its rule on the device.
+        standalone = call.agent.connection == AgentConnection.STANDALONE
+        server = None if standalone or self.options.backend is not None else policy_server_key(call.agent.server_client)
         try:
             async with asyncio.timeout(_POLICY_TIMEOUT):
-                server = await self.backend(call).policy()
-            value = tighten_policy(server, self.options.policy, _warn_once)
-            self._policy = (value, time.monotonic() + _POLICY_TTL)
+                read = await backend.policy()
         except Exception as error:
-            # A server without the module has no policy: the contract's defaults. Otherwise the last one known, tried again soon.
-            without = isinstance(error, FadenstackApiError) and error.status == 404
-            if self._policy is not None:
-                value = self._policy[0]
-            else:
-                value = tighten_policy(DEFAULT_PROVENANCE_POLICY, self.options.policy, _warn_once)
-            self._policy = (value, time.monotonic() + (_POLICY_TTL if without else _POLICY_RETRY))
-            return value
+            return await self._unread(call, backend, server, error)
+        value = tighten_policy(read, self.options.policy, _warn_once)
+        self._policy = _Rule(value, time.monotonic() + _POLICY_TTL, known=True)
+        self.policy_unread = False
+        if server is not None:
+            with contextlib.suppress(Exception):  # not kept: the rule in use is still the one read
+                await self._kept_policies(call).keep(server, read)
         return value
+
+    async def _unread(
+        self, call: ToolServiceCall, backend: ProvenanceBackend, server: str | None, error: Exception
+    ) -> ProvenancePolicy:
+        """The rule could not be read. ASVS 5.0 V2.3 (business logic): the organisation's rule never falls back to the defaults
+        in silence."""
+        defaults = tighten_policy(DEFAULT_PROVENANCE_POLICY, self.options.policy, _warn_once)
+        # Marking switched off on the server the person signed in to: no rule to keep to; placements go without the mark and say
+        # so.
+        if marking_switched_off(backend, error):
+            self._policy = _Rule(defaults, time.monotonic() + _POLICY_RETRY, known=False)
+            self.policy_unread = False
+            return defaults
+        # Any other fault, a 404 too: the last rule this server gave, read in this run or kept from an earlier one. Without one
+        # the defaults apply, the signed record stays required, and placements tell the app (056).
+        known = self._policy.value if self._policy is not None and self._policy.known else None
+        if known is None and server is not None:
+            try:
+                kept = await self._kept_policies(call).read(server)
+            except Exception:
+                kept = None  # nothing kept can be read: as if none was kept
+            if kept is not None:
+                known = tighten_policy(kept, self.options.policy, _warn_once)
+        self.policy_unread = known is None
+        value = known if known is not None else defaults
+        self._policy = _Rule(value, time.monotonic() + _POLICY_RETRY, known=known is not None)
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    """The rule in use, until when, and whether it is the server's (read now, or kept), not the contract's defaults."""
+
+    value: ProvenancePolicy
+    until: float
+    known: bool
+
+
+def _person_of(call: ToolServiceCall) -> str:
+    principal = call.agent.profile.principal
+    return f"{principal.tenant_id}\n{principal.user_id}" if principal is not None else ""
+
+
+def _close(policies: KeptPolicies) -> None:
+    close = getattr(policies, "close", None)
+    if close is not None:
+        close()
+
+
+class _NoPerson:
+    """The device backend for an agent of a server that names no person yet (not started, or an older server): the device's
+    rule, and no record and no log, since no person's folder can take them; the policy then decides as for any missing record.
+    .NET: `LocalProvenanceBackend.For` (`InvalidOperationException`)."""
+
+    def __init__(self, device: LocalProvenanceBackend) -> None:
+        self._device = device
+
+    async def policy(self) -> ProvenancePolicy:
+        return await self._device.policy()
+
+    async def sign_record(self, request: RecordRequest) -> SignedRecord:
+        raise RuntimeError(_NO_PERSON)
+
+    async def report_placement(self, report: PlacementReport) -> None:
+        raise RuntimeError(_NO_PERSON)
+
+
+_NO_PERSON: Final = "The agent's server has named no person yet, so its provenance records have no folder to go to."
 
 
 class _LocalContext:
@@ -460,6 +604,7 @@ class _CallProvenance:
         )
         model = call.agent.profile.model
         declared = output_edit_kind(output, dict(call.arguments)) if output is not None else None
+        backend = self._state.backend(call)
         context = PlaceContext(
             tool=call.tool.name,
             call_id=call.call_id,
@@ -470,7 +615,9 @@ class _CallProvenance:
             endpoint=endpoint,
             model=model or None,
             policy=self.policy,
-            backend=self._state.backend(call),
+            policy_unread=lambda: self._state.policy_unread,
+            backend=backend,
+            own_ai=call.agent.connection == AgentConnection.STANDALONE and isinstance(backend, LocalProvenanceBackend),
             record=call.record,
             notice=call.notice,
             report_failed=self._report_failed,
@@ -560,9 +707,12 @@ class _CopyMarker:
     HTML gets its mark, the plain text stays as it is. Without HTML the copy is Markdown text with no carrier: the record is
     signed and reported, and the text is the person's. Code and what the policy exempts are recorded as exempt and copied as they
     are.
-    With the policy `refuse`, a copy that cannot get a layer it needs comes back `refused`. A saved export (`file`) goes to the
-    sink `file`, which carries `front-matter`. ASVS 5.0 V16 (security logging): the report and the transcript hold names, ids
-    and outcomes, never what was copied. .NET: `AnswerCopyMarker`."""
+    A copy whose signed record cannot be made comes back `refused`, whatever the policy says (0.3.4), except where the server
+    adds no marks (`marking_off`) or on the person's own AI (`unsigned`); with the policy `refuse`, so does one that cannot get
+    another layer it needs. A saved export (`file`) goes to the sink `file`, which carries `front-matter`; a file of another type
+    than Markdown (a table as CSV, `AnswerCopy.media_type`) carries no mark in it and goes as it is, with its signed record.
+    ASVS 5.0 V16 (security logging): the report and the transcript hold names, ids and outcomes, never what was copied. .NET:
+    `AnswerCopyMarker`."""
 
     def __init__(self, state: _ModuleState, host: AnswerCopyHost) -> None:
         self._state = state
@@ -571,16 +721,23 @@ class _CopyMarker:
     async def mark(self, copy: AnswerCopy) -> MarkedCopy:
         provenance = _CallProvenance(self._state, self._host.call(copy), True)
         html = not copy.file and copy.html is not None and copy.html != ""
+        # A file of another type than Markdown (a table as CSV) cannot carry the mark: it goes as it is, with its signed record.
+        plain_file = copy.file and copy.media_type is not None and copy.media_type != "text/markdown"
         landed = _Landed()
 
         def read_back() -> str | None:
             return landed.content
 
-        if copy.file:
+        if plain_file:
+            sink = SinkInfo(kind=_FILE, carries=[], container=False, read_back=read_back)
+        elif copy.file:
             sink = SinkInfo(kind=_FILE, carries=[Carriers.FRONT_MATTER], container=True, read_back=read_back)
         else:
             sink = SinkInfo(kind=_CLIPBOARD, carries=[Carriers.HTML_ATTRIBUTE], container=html, read_back=read_back)
-        media_type = "text/x-code" if copy.code else ("text/html" if html else "text/markdown")
+        if plain_file and copy.media_type is not None:
+            media_type = copy.media_type
+        else:
+            media_type = "text/x-code" if copy.code else ("text/html" if html else "text/markdown")
         original = (copy.html or "") if html else copy.text
 
         def insert(marked: MarkableContent) -> str:
@@ -597,9 +754,25 @@ class _CopyMarker:
         marks = not placement.exempt and placement.signed and placement.result != original
         exempt_because = placement.exempt_because.value if placement.exempt and placement.exempt_because is not None else None
         record_id = placement.record_id or None
+        marking_off = placement.marking_off
+        unsigned = placement.unsigned and not marking_off
+        if plain_file:
+            return MarkedCopy(
+                text=copy.text,
+                marked=False,
+                record_id=record_id,
+                exempt_because=exempt_because,
+                marking_off=marking_off,
+                unsigned=unsigned,
+            )
         if copy.file:
             return MarkedCopy(
-                text=placement.result if marks else copy.text, marked=marks, record_id=record_id, exempt_because=exempt_because
+                text=placement.result if marks else copy.text,
+                marked=marks,
+                record_id=record_id,
+                exempt_because=exempt_because,
+                marking_off=marking_off,
+                unsigned=unsigned,
             )
         return MarkedCopy(
             text=copy.text,
@@ -607,6 +780,8 @@ class _CopyMarker:
             marked=marks and html,
             record_id=record_id,
             exempt_because=exempt_because,
+            marking_off=marking_off,
+            unsigned=unsigned,
         )
 
 

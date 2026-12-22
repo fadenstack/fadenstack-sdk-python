@@ -13,7 +13,7 @@ from typing import Any
 
 from fadenstack.agents import AgentTool, define_tool
 from fadenstack.agents.agent import FadenstackAgent
-from fadenstack.agents.answer_copy import AnswerCopy
+from fadenstack.agents.answer_copy import AnswerCopy, MarkedCopy
 from fadenstack.agents.approval_store import MemoryApprovalStore
 from fadenstack.agents.definition import AgentDefinition
 from fadenstack.agents.session_store import MemorySessionStore
@@ -144,12 +144,38 @@ async def test_the_mark_on_copy_copies_nothing_under_the_policy_refuse_when_it_c
     assert [p.report.media_type for p in r.gateway.placements] == ["text/x-code"]  # nothing of the refused copy is reported
 
 
-async def test_the_mark_on_copy_copies_unmarked_under_the_default_policy_when_the_server_cannot_sign() -> None:
+async def test_the_mark_on_copy_refuses_a_copy_the_server_cannot_sign_a_record_of_under_the_default_policy_too() -> None:
+    # 0.3.4: the signed record is required whatever on_missing says.
     r, turn = await _answered()
     await r.agent.mark_copy(AnswerCopy(text="x", code=True, chat=r.session.id, turn=turn))
     r.gateway.set_provenance_down(True)
     copied = await r.agent.mark_copy(AnswerCopy(text="Hello there.", html="<p>Hello there.</p>", chat=r.session.id, turn=turn))
-    assert (copied.text, copied.html, copied.marked, copied.refused) == ("Hello there.", "<p>Hello there.</p>", False, False)
+    assert copied == MarkedCopy(text="Hello there.", marked=False, refused=True)
+    # code is exempt: it needs no record, and is copied as it is
+    code = await r.agent.mark_copy(AnswerCopy(text="x = 1", code=True, chat=r.session.id, turn=turn))
+    assert (code.marked, code.exempt_because) == (False, "code")
+
+
+async def test_the_mark_on_copy_copies_without_the_mark_when_the_server_has_marking_switched_off_and_says_so() -> None:
+    r, turn = await _answered()
+    r.gateway.set_provenance_off(True)
+    copied = await r.agent.mark_copy(AnswerCopy(text="Hello there.", html="<p>Hello there.</p>", chat=r.session.id, turn=turn))
+    assert copied == MarkedCopy(text="Hello there.", html="<p>Hello there.</p>", marked=False, marking_off=True)
+
+
+async def test_the_mark_on_copy_signs_a_csv_file_by_its_hash_leaves_it_as_it_is_and_refuses_it_without_a_record() -> None:
+    r, turn = await _answered()
+    csv = "\ufeffName,Amount,Note\r\nAlpha,1,the first row of the table\r\nBeta,2,the second row of the table\r\n"
+    saved = await r.agent.mark_copy(AnswerCopy(text=csv, file=True, media_type="text/csv", chat=r.session.id, turn=turn))
+    record = r.gateway.provenance_records[-1]
+    assert saved == MarkedCopy(text=csv, marked=False, record_id=record.signed.record.id)
+    assert record.request["content_sha256"] == await text_sha256(csv)
+    assert (record.request["media_type"], record.request["edit_kind"]) == ("text/csv", "generated")
+    report = r.gateway.placements[-1].report
+    assert (report.tool, report.sink_kind, report.media_type) == ("copy", "file", "text/csv")
+    r.gateway.set_provenance_down(True)
+    refused = await r.agent.mark_copy(AnswerCopy(text=csv, file=True, media_type="text/csv", chat=r.session.id, turn=turn))
+    assert refused == MarkedCopy(text=csv, marked=False, refused=True)
 
 
 async def test_the_mark_on_copy_marks_a_saved_markdown_export_in_its_front_matter_sink_file() -> None:

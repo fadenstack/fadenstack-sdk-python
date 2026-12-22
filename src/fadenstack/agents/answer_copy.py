@@ -34,6 +34,10 @@ class AnswerCopy:
     file: bool = False
     """The text is a Markdown file the person saves (the chat's export), not a copy: it is marked in its front matter, and
     `MarkedCopy.text` is the file with it. `html` is not used. .NET: `IsFile`."""
+    media_type: str | None = None
+    """For a `file`: its media type, `text/markdown` when None. A file of another type (a table as `text/csv`) carries no mark in
+    it: `MarkedCopy.text` is the file as it was given, its record is signed by its hash, and it is refused when that record cannot
+    be made. 0.3.4. TypeScript: `mediaType`. .NET: `MediaType`."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -49,8 +53,15 @@ class MarkedCopy:
     record_id: str | None = None
     """The id of the record signed for this copy. TypeScript: `recordId`."""
     refused: bool = False
-    """The agent's policy refuses a copy that cannot be marked, and this one could not be: nothing is to be copied, and the chat
-    says so."""
+    """The copy could not get the mark it needs: nothing is to be copied, and the chat says so. A copy whose signed record cannot
+    be made is refused whatever the policy says (0.3.4), except on the person's own AI (`unsigned`); one that only misses another
+    layer is refused where the policy says so."""
+    marking_off: bool = False
+    """Copied without the mark: the server the person signed in to adds none, its provenance module is not switched on
+    (`provenance_off`). An app may say so. 0.3.4. TypeScript: `markingOff`. .NET: `MarkingOff`."""
+    unsigned: bool = False
+    """Copied without the mark: the person's own AI, and this device could not sign the record or keep it. The person is told to
+    say where they use it that it is AI-generated. 0.3.4. .NET: `Unsigned`."""
     exempt_because: str | None = None
     """Why the copy needs no mark (a short label, code, an exempt kind of edit); None when it was not exempt. TypeScript:
     `exemptBecause`."""

@@ -64,7 +64,7 @@ from fadenstack.agents.log import AgentLog
 from fadenstack.agents.machine_policy import PolicyAccess
 from fadenstack.agents.store_support import dotnet_json
 from fadenstack.agents.tools import AgentTool, ToolCallContext, define_tool
-from fadenstack.agents.untrusted_content import fence_text
+from fadenstack.agents.untrusted_content import fence_text, remove_hidden
 from fadenstack.agents.user_data import STANDALONE_PRINCIPAL, StorePrincipal, user_store_name
 from fadenstack.client import JsonSchema, ToolClass
 from fadenstack.client.http.transport import BodyTooLargeError, send_capped
@@ -651,9 +651,6 @@ def _address(url: str) -> str | None:
     return text if text[start : start + 1] == "/" else f"{text[:start]}/{text[start:]}"  # `URL.href`: `/` for an empty path
 
 
-# Invisible marks and direction overrides a page can hide instructions in: U+200B, U+2060, U+FEFF, U+200E/F, U+202A-E, U+2066-9,
-# U+FE00-F.
-_INVISIBLE: Final = re.compile(r"[\u200b\u2060\ufeff\u200e\u200f\u202a-\u202e\u2066-\u2069\ufe00-\ufe0f]")
 _TAG: Final = re.compile(r"<[^>]*>?")
 _SPACES: Final = re.compile(r"[\u0000-\u001f\u007f-\u009f\s]+")
 
@@ -665,7 +662,8 @@ def clean_search_text(text: str, limit: int) -> str:
 
 
 def _clean(text: str, limit: int) -> str:
-    line = _SPACES.sub(" ", _INVISIBLE.sub("", _TAG.sub("", text))).strip(" ")
+    # The invisible marks and direction overrides a page can hide instructions in go first (`remove_hidden`, the SDK's one list).
+    line = _SPACES.sub(" ", remove_hidden(_TAG.sub("", text))).strip(" ")
     return line if len(line) <= limit else f"{line[: limit - 1]}…"
 
 

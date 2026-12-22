@@ -27,6 +27,12 @@ from fadenstack.provenance.edit_kind import (
     similarity_classifier,
     suggest_edit_kind,
 )
+from fadenstack.provenance.kept_policies import (
+    FileKeptPolicies,
+    KeptPolicies,
+    MemoryKeptPolicies,
+    policy_server_key,
+)
 from fadenstack.provenance.local_backend import (
     AUTHORITY_TIME,
     DEFAULT_TIMESTAMP_AUTHORITY,
@@ -220,6 +226,7 @@ __all__ = [
     "EnrichmentContext",
     "ExemptReason",
     "ExtensionValue",
+    "FileKeptPolicies",
     "FoundMark",
     "HtmlAttributeMarker",
     "HttpHeaderMarker",
@@ -227,6 +234,7 @@ __all__ = [
     "ImageMarks",
     "ImageProvenanceGuard",
     "Insert",
+    "KeptPolicies",
     "KeptRecord",
     "KeyValueMarker",
     "KeyValueSink",
@@ -240,6 +248,7 @@ __all__ = [
     "MarkdownFrontMatterMarker",
     "MarkerCheckResult",
     "MemoryBackend",
+    "MemoryKeptPolicies",
     "MemorySink",
     "MissingLayer",
     "ObservedPlacement",
@@ -302,6 +311,7 @@ __all__ = [
     "office_record_spans",
     "office_shape_records",
     "office_shape_records_after_write",
+    "policy_server_key",
     "provenance_module",
     "provenance_of",
     "read_office_custom_xml_part",

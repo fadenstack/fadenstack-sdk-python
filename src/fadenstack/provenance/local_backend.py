@@ -4,7 +4,8 @@ device but the signature's hash to the time-stamp authority, and that only when 
 `@fadenstack/provenance` `localBackend.ts`. .NET: `Fadenstack.Provenance/LocalProvenanceBackend.cs` (`LocalProvenanceBackend`,
 `LocalProvenanceOptions`, `KeptRecord`).
 
-The local backup: every signed record is kept on the device with its token, in the standalone user's folder (ASVS 5.0 V14). When
+The local backup: every signed record is kept on the device with its token, in the person's folder: the standalone user's for
+the person's own AI, the signed-in person's for an agent of a server (`for_person`) (ASVS 5.0 V14). When
 the authority cannot be reached, the record keeps the device's clock, labelled as such (`time_source: device-clock`), and waits
 in the queue (the kept records still waiting, so it survives a restart); it is stamped when the authority answers again, so it
 then also proves it existed no later than that time.
@@ -18,8 +19,9 @@ key and read each other's records. A kept record's file is `{"signed": {"record"
 writes it.
 
 PARITY: TypeScript keys the key, the records and the log by principal (`principal` option and context, `userStoreName`) in
-IndexedDB; .NET and this SDK keep the standalone user's files (`DeviceSigner.for_installation`, `device_store`), so there is no
-`principal`, `indexedDB`, `crypto`, `maxLogEntries` or `fetch` option: the log rotates by size (`max_log_bytes`, `keep_logs`), and
+IndexedDB; .NET and this SDK keep each person's files in their folder (`DeviceSigner.for_installation`, `device_store`,
+`for_person`), so there is no `principal`, `indexedDB`, `crypto`, `maxLogEntries` or `fetch` option: the log rotates by size
+(`max_log_bytes`, `keep_logs`), and
 `transport` replaces `fetch`. There is no in-memory fallback for the records and the log: the folder is the store.
 
 PARITY: `created_at` is written as TypeScript writes it, `2026-11-14T09:01:00.123Z`; .NET's `DateTimeOffset` is written `+00:00`
@@ -59,6 +61,7 @@ from fadenstack.client import (
 )
 from fadenstack.client.logging import FadenstackLogger, write_log
 from fadenstack.client.provenance.contract import ModelInfo, ProvenanceRecordPayload, SystemInfo
+from fadenstack.client.storage import paths
 from fadenstack.provenance import device_store
 from fadenstack.provenance.device_signer import DeviceSigner, to_base64
 from fadenstack.provenance.log import ProvenanceLog
@@ -70,6 +73,7 @@ __all__ = [
     "AUTHORITY_TIME",
     "DEFAULT_TIMESTAMP_AUTHORITY",
     "DEVICE_CLOCK_TIME",
+    "KEY_STORE_RETRY",
     "KeptRecord",
     "LocalProvenanceBackend",
     "LocalProvenanceContext",
@@ -78,6 +82,10 @@ __all__ = [
 
 _MAX_TIMESTAMP_ANSWER: Final = 1024 * 1024
 """The most bytes of a time-stamp authority's answer that are read."""
+
+KEY_STORE_RETRY: Final = timedelta(minutes=1)
+"""How long a key in memory signs before the locked key store is asked for the kept key again: it may ask the person each time.
+.NET: `LocalProvenanceBackend.KeyStoreRetry`."""
 
 DEFAULT_TIMESTAMP_AUTHORITY: Final = "http://timestamp.digicert.com"
 """DigiCert's public time-stamp service. Plain http is fine: the token is signed, and only a hash leaves."""
@@ -216,27 +224,74 @@ class LocalProvenanceBackend:
         self.options = LocalProvenanceOptions() if options is None else options
         self._context = context
         self._signer: DeviceSigner | None = self.options.signer
+        self._signer_tried: datetime | None = None
+        self._signer_lock = threading.Lock()
         self._logger: FadenstackLogger | None = self.options.logger
         self._log_lock = threading.Lock()
         self._stamping = False
         """One stamping round at a time (.NET: `SemaphoreSlim.WaitAsync(0)`)."""
+        self._user_id = paths.STANDALONE_USER_ID
+        """Whose records, key and log these are."""
+        self._persons: dict[str, LocalProvenanceBackend] = {}
+        self._persons_lock = threading.Lock()
+
+    def for_person(self, user_id: str) -> LocalProvenanceBackend:
+        """The backend of a person a server signed in, by their user id as the SDK keeps it (`AgentPrincipal.user_id`): this one
+        for the standalone person, one of their own for each other person, with that person's records, signing key and
+        placement log in their own folder, where that person's export and "Remove my data" find them, never in the standalone
+        person's. The module asks for it by itself when an app passes this backend for an agent of a server; an app asks for it
+        to read a person's `kept_records`. The options are shared, a signer given in them too; a folder given in them is the
+        standalone person's only. `ValueError` for an empty id. ASVS 5.0 V8.2.2 (data per user). .NET:
+        `LocalProvenanceBackend.For`."""
+        if not user_id:
+            raise ValueError("user_id")
+        if user_id == self._user_id:
+            return self
+        with self._persons_lock:
+            person = self._persons.get(user_id)
+            if person is None:
+                person = LocalProvenanceBackend(replace(self.options, folder=None), self._context)
+                person._user_id = user_id
+                person._logger = self._logger
+                self._persons[user_id] = person
+            return person
 
     def use_logger(self, logger: FadenstackLogger | None) -> None:
         """The agent's logger, unless the app passed its own. .NET: `UseLogger`."""
         if self.options.logger is None:
             self._logger = logger
+            with self._persons_lock:
+                persons = list(self._persons.values())
+            for person in persons:
+                person._logger = logger
 
     async def signer(self) -> DeviceSigner:
-        """The device's signer (made, or read from the OS key store, on first use)."""
-        if self._signer is None:
-            self._signer = DeviceSigner.for_installation(device_store.default_key_file(), default_protector())
-        return self._signer
+        """The device's signer (made, or read from the OS key store, on first use). While the key store is locked a key in memory
+        signs, one for all of that time, and the kept key is asked for again after `KEY_STORE_RETRY`; a kept key is never
+        written over meanwhile (`DeviceSigner.for_installation`). A signer that could not be made at all (the error is raised)
+        is tried again on the next call. .NET: `LocalProvenanceBackend.Signer`."""
+        if self.options.signer is not None:
+            return self.options.signer
+        with self._signer_lock:
+            protector = default_protector()
+            before = self._signer
+            now = self._now()
+            if before is not None and before.persisted:
+                return before
+            waited = self._signer_tried is not None and abs(now - self._signer_tried) < KEY_STORE_RETRY
+            if before is not None and (not protector.encrypts or waited):
+                return before
+            signer = DeviceSigner.for_installation(device_store.key_file_of(self._user_id), protector)
+            if before is not None and not signer.persisted:
+                signer = before  # still locked: one key in memory for all of that time, not one per try
+            self._signer, self._signer_tried = signer, now
+            return signer
 
     def _now(self) -> datetime:
         return datetime.now(UTC) if self.options.now is None else self.options.now()
 
     def _folder(self) -> str:
-        return self.options.folder if self.options.folder is not None else device_store.default_folder()
+        return self.options.folder if self.options.folder is not None else device_store.folder_of(self._user_id)
 
     async def policy(self) -> ProvenancePolicy:
         """The local defaults: mark everything but standard editing (the default exempt kinds), record what is missing."""

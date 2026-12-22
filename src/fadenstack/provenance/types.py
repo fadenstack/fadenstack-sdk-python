@@ -310,6 +310,12 @@ class Placement(Generic[T]):
     layers: Sequence[LayerOutcome]
     missing: Sequence[MissingLayer]
     """The layers the content needs that did not hold, and why."""
+    marking_off: bool = False
+    """Placed without the mark because the server the person signed in to adds none: it answered 503 `provenance_off`, its
+    provenance module is not switched on. The app was told (`provenance_off`). 0.3.4. TypeScript: `markingOff`."""
+    unsigned: bool = False
+    """Placed without the mark: the person's own AI, and this device could not sign the record or keep it (a locked key, a full
+    disk). The app was told (`provenance_unsigned`). With a server the content is refused instead. 0.3.4."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

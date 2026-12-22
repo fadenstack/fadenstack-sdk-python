@@ -11,6 +11,8 @@ as keys) is ported.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from fadenstack.skills import MAX_YAML_BYTES, FadenYamlError, YamlValue, parse_faden_yaml
@@ -88,6 +90,11 @@ def test_reads(text: str, expected: str) -> None:
         ("a: x\u202ey\n", "invisible"),
         ("a: x\u0007y\n", "invisible"),
         ('a: "x\\u0007y"\n', "invisible"),
+        ("a: x\U000e0100y\n", "invisible"),
+        ("a: x\u061cy\n", "invisible"),
+        ("a: x\U000e0041y\n", "invisible"),
+        ("a: \u2764\ufe0f\ufe0f\n", "invisible"),
+        ("a: \ufe0f\n", "invisible"),
         ('a: "\\q"\n', "escape"),
     ],
 )
@@ -139,6 +146,27 @@ def test_is_bounded_by_its_size_because_nothing_can_be_referenced() -> None:
     assert len(listed) == 10000
 
 
+def test_reads_a_flow_value_over_many_lines_once_not_once_per_line() -> None:
+    lines = (MAX_YAML_BYTES - 16) // 3
+    unclosed = "k: [\n" + "a,\n" * lines
+    started = time.perf_counter()
+    with pytest.raises(FadenYamlError, match="A bracket in the YAML is not closed"):
+        parse_faden_yaml(unclosed)
+    parsed = parse_faden_yaml(f"{unclosed}]\nnext: 1\n")
+    assert time.perf_counter() - started < 2  # quadratic before: over two minutes each
+    assert isinstance(parsed, dict)
+    listed = parsed["k"]
+    assert isinstance(listed, list)
+    assert len(listed) == lines
+
+
+def test_joins_the_lines_of_a_flow_value_with_a_space_and_goes_on_after_its_closing_line() -> None:
+    parsed = parse_faden_yaml("k: [a\n  b, 'c\n  d', {x:\n  1}]\nnext: [1,\n 2]\nlast: 3\n")
+    assert show(parsed) == '{k:["a b","c d",{x:1}],next:[1,2],last:3}'
+    with pytest.raises(FadenYamlError, match="A flow value in the YAML is followed by more text"):
+        parse_faden_yaml("k: [a,\n  b] c\n")
+
+
 def test_holds_a_key_such_as_proto_as_a_key_and_nothing_else() -> None:
     parsed = parse_faden_yaml("__proto__: 1\nconstructor: 2\n")
     assert isinstance(parsed, dict)
@@ -155,3 +183,8 @@ def test_reads_an_integer_as_dotnets_long_does_64_bits_else_text() -> None:
     assert parsed["c"] == -9223372036854775807
     assert parsed["d"] == -1
     assert parsed["e"] == "0x1ffffffffffffffff"
+
+
+def test_keeps_an_emojis_presentation_selector_after_the_emoji() -> None:
+    parsed = parse_faden_yaml("a: \u2764\ufe0f ok\nb: \u263a\ufe0e\n")
+    assert show(parsed) == '{a:"\u2764\ufe0f ok",b:"\u263a\ufe0e"}'

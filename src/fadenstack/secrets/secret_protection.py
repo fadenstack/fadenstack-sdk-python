@@ -28,6 +28,7 @@ __all__ = [
     "OwnerOnlyFileProtector",
     "SecretProtectionError",
     "SecretProtector",
+    "can_read",
     "default_protector",
     "owner_only",
     "owner_only_failed",
@@ -35,6 +36,7 @@ __all__ = [
     "read_shared",
     "require_owner_only",
     "use_protector",
+    "write_new_owner_only",
     "write_owner_only",
 ]
 
@@ -222,6 +224,60 @@ def write_owner_only(path: str | os.PathLike[str], data: bytes, owner_only_step:
     except BaseException:
         _try_delete(temporary)
         raise
+
+
+def write_new_owner_only(path: str | os.PathLike[str], data: bytes, owner_only_step: Callable[[str], None] | None = None) -> bool:
+    """`write_owner_only` for a file that must not be there yet, such as a key: False, and nothing written, when there is one. Of
+    several writers at the same time, in one process or in several, exactly one gets True. A kept file is never written over
+    here (ASVS 5.0 V14.2, data at rest). .NET: `SecretProtection.WriteNewOwnerOnly`."""
+    step = require_owner_only if owner_only_step is None else owner_only_step
+    target = Path(os.path.abspath(path))
+    temporary = target.parent / f".{target.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        _create_empty(temporary)
+        step(str(temporary))
+        with open(temporary, "r+b") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            _move_new(temporary, target)
+        except OSError:
+            if target.exists():
+                _try_delete(temporary)
+                return False
+            raise
+        return True
+    except BaseException:
+        _try_delete(temporary)
+        raise
+
+
+def _move_new(temporary: Path, target: Path) -> None:
+    """Windows refuses an existing target itself. Elsewhere a rename would replace it, and a look first leaves a moment in which
+    two writers both succeed: a hard link is refused by the system when the name is taken."""
+    if sys.platform != "win32":
+        try:
+            os.link(temporary, target)
+        except OSError as error:
+            if isinstance(error, FileExistsError) or target.exists():
+                raise FileExistsError(target.name) from None
+            # A file system without hard links (exFAT, some network folders): the look and the rename are all there is.
+        else:
+            _try_delete(temporary)
+            return
+    os.rename(temporary, target)
+
+
+def can_read(protector: SecretProtector, just_protected: bytes) -> bool:
+    """Whether `protector` can decrypt just now what it has just encrypted. Asked before a kept file that cannot be read is
+    written over: with a key store that is locked or was denied, the file is fine and only has to be read later. Each key store
+    says so with an exception of its own kind, so any of them is a no. .NET: `SecretProtection.CanRead`."""
+    try:
+        protector.unprotect(just_protected)
+    except Exception:
+        return False
+    return True
 
 
 def _create_empty(path: Path) -> None:

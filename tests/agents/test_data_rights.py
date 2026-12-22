@@ -120,6 +120,7 @@ def seed_persons_files(user: str) -> None:
     write(folder, "mcp/servers.dat.lock", "")
     write(folder, "provenance/records/r1.json", '{"id":"r1","kind":"text"}')
     write(folder, "provenance/placements.jsonl", '{"record":"r1","app":"word"}')
+    write(folder, "provenance/policies.json", '{"https://faden.test|docs-assistant":{"on_missing":"refuse"}}')
     write(folder, "keys/provenance-signing.key", "s3cret-signing-key")
     write(folder, "mcp/.servers.dat.0123.tmp", "s3cret-in-flight")
     write(folder, "unknown.bin", "s3cret-unknown")
@@ -220,11 +221,14 @@ async def test_the_export_holds_all_the_deletion_removes_without_a_key_or_a_secr
         "preferences/reasoning.json",
         "preferences/skills.json",
         "provenance/placements.jsonl",
+        "provenance/policies.json",
         "provenance/records/r1.json",
         "skills/notes/SKILL.md",
         "skills/notes/template.txt",
     ]
     assert not any("s3cret" in text or "anna" in text for text in files.values())
+    # the last marking rule each server gave goes with the person's data (0.3.4)
+    assert json.loads(files["provenance/policies.json"]) == {"https://faden.test|docs-assistant": {"on_missing": "refuse"}}
     assert files["language"] == "de"
     assert "quiet-skill" in files["preferences/skills.json"]
     notes, web = json.loads(files["mcp/servers.json"])["servers"]

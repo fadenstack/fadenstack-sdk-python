@@ -4,7 +4,7 @@ and a picture with its marks. TypeScript: `packages/provenance/test/helpers.ts`.
 PARITY: TypeScript's `run(tools, call, options)` is `run(tools, tool, args, *, ...)` with the options as keyword parameters:
 `provenance` (the gateway's `provenance`), `policy` (the agent's `provenancePolicy`), `agent` (more fields of the fake agent,
 `requiredClientModules` as `required_client_modules`), `model` (the gateway's model), `module` (the keyword parameters of
-`provenance_module`) and `without_module`.
+`provenance_module`), `without_module` and `gateway` (more keyword parameters of the fake gateway, `principal` for one).
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ async def run(
     model: Callable[[FakeModelRequest], FakeReply | Awaitable[FakeReply]] | None = None,
     module: dict[str, Any] | None = None,
     without_module: bool = False,
+    gateway: dict[str, Any] | None = None,
 ) -> Run:
     """An agent with `tools` (all in its contract as write tools) and the provenance module, on a fake gateway that sends
     receipts; its model calls `tool` with `args` once, then answers. `session.send` runs one turn."""
@@ -97,14 +98,14 @@ async def run(
             policy=received.policy,
             watermark=received.watermark,
         )
-    gateway = FakeGateway(agents=[fake_agent], provenance=received, model=model or scripted)
-    client, tokens = FadenstackClient.for_agent(server_url=gateway.server_url, agent="writer", transport=gateway.transport)
+    fake = FakeGateway(agents=[fake_agent], provenance=received, model=model or scripted, **(gateway or {}))
+    client, tokens = FadenstackClient.for_agent(server_url=fake.server_url, agent="writer", transport=fake.transport)
     await tokens.sign_in(
         await login_with_password(
-            api_url=gateway.server_url,
+            api_url=fake.server_url,
             email="user@example.com",
             password="secret",
-            transport=gateway.transport,
+            transport=fake.transport,
         ),
         "Test device",
     )
@@ -118,7 +119,7 @@ async def run(
         builder = builder.use(provenance_module(**(module or {})))
     built = builder.build()
     session = await built.start_session(ToolMode.AUTO)
-    return Run(gateway=gateway, agent=built, session=session)
+    return Run(gateway=fake, agent=built, session=session)
 
 
 def marked_picture(c2pa: bool = True, xmp: bool = True) -> bytes:

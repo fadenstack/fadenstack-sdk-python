@@ -48,7 +48,7 @@ from fadenstack.agents.hooks import AgentHooks
 from fadenstack.agents.local_backend import LocalBackend, LocalBackendSettings, LocalProfileOptions
 from fadenstack.agents.log import AgentLog
 from fadenstack.agents.machine_policy import MachinePolicy, MachinePolicyError, PolicyAccess
-from fadenstack.agents.my_data import AppDisplayNames
+from fadenstack.agents.my_data import AppDisplayNames, DataScope
 from fadenstack.agents.read_back_guard import ReadBackGuardChatStreamer
 from fadenstack.agents.reasoning import ReasoningStore
 from fadenstack.agents.session_store import SessionRetention, SessionStore
@@ -169,6 +169,9 @@ class AgentSettings:
     host_data_removal: HostDataRemover | None = None
     """The host's own removal that is also told the other identities the person ticked (`use_host_data_removal`). .NET:
     `UseHostDataRemoval`."""
+    my_data_removals: tuple[Callable[[DataScope], Awaitable[None] | None], ...] = ()
+    """What modules forget when "Remove my data" ran (`add_my_data_removal`), in the order they were added. TypeScript:
+    `myDataRemovals`."""
     step_up: StepUpHandler | None = None
     """Who opens the second sign-in for Bypass; None: the approval handler when it is one (`FadenstackAgent.step_up_handler`).
     TypeScript: `stepUp`."""
@@ -280,6 +283,7 @@ class AgentBuilder:
         self._audit_log: AuditLog | None = None
         self._host_data: HostDataScopeRemover | None = None
         self._host_data_removal: HostDataRemover | None = None
+        self._my_data_removals: list[Callable[[DataScope], Awaitable[None] | None]] = []
         self._step_up: StepUpHandler | None = None
         self._grant_handler: GrantHandler | None = None
         self._permission_mode = PermissionMode.ASK
@@ -448,6 +452,14 @@ class AgentBuilder:
         removed (so it removes what it keeps for them, such as a sign-in per server). .NET: `UseHostDataRemoval`."""
         self._host_data_removal = remove
         self._host_data = None
+        return self
+
+    def add_my_data_removal(self, forget: Callable[[DataScope], Awaitable[None] | None]) -> Self:
+        """What a module forgets after "Remove my data" (`delete_my_data`) removed the person's data, such as a rule or a key it
+        keeps in memory: `forget` runs once the stores are gone, for both scopes. One that raises stops nothing; the others still
+        run. `fadenstack.provenance` adds one for the marking rules it keeps. TypeScript: `addMyDataRemoval`. .NET:
+        `AddMyDataRemoval`."""
+        self._my_data_removals.append(forget)
         return self
 
     def use_permission_mode(self, mode: PermissionMode) -> Self:
@@ -768,6 +780,7 @@ class AgentBuilder:
                 audit_log=self._audit_log,
                 host_data=self._host_data,
                 host_data_removal=self._host_data_removal,
+                my_data_removals=tuple(self._my_data_removals),
                 step_up=self._step_up,
                 grant_handler=self._grant_handler,
                 permission_mode=self._permission_mode,

@@ -12,7 +12,10 @@ UTF-16 units; they differ only for characters outside the Basic Multilingual Pla
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Final, TypeAlias
+
+from fadenstack.agents.untrusted_content import is_hidden
 
 __all__ = ["MAX_YAML_BYTES", "MAX_YAML_DEPTH", "FadenYamlError", "YamlValue", "parse_faden_yaml"]
 
@@ -65,21 +68,21 @@ def _deep() -> FadenYamlError:
 
 
 def _check_characters(text: str) -> None:
+    """Refuses control characters (tab and line breaks kept), the SDK's hidden characters (`is_hidden`) and the zero-width
+    non-joiner and joiner. A byte order mark at the start, and an emoji's presentation selector (U+FE0E, U+FE0F) right after a
+    character that is seen (not a space), are kept. TypeScript: `checkCharacters`."""
+    previous: int | None = None
     for i, ch in enumerate(text):
         c = ord(ch)
-        invisible = (
-            (c < 0x20 and c not in (0x09, 0x0A, 0x0D))
-            or c == 0x7F
-            or 0x80 <= c <= 0x9F
-            or 0x200B <= c <= 0x200F
-            or 0x202A <= c <= 0x202E
-            or 0x2060 <= c <= 0x2064
-            or 0x2066 <= c <= 0x2069
-            or c == 0x00AD
-            or (c == 0xFEFF and i > 0)
-        )
-        if invisible:
+        if _is_control_or_hidden(c, previous) and not (c == 0xFEFF and i == 0):
             raise FadenYamlError("The YAML holds a control or invisible character.")
+        previous = c
+
+
+def _is_control_or_hidden(c: int, previous: int | None) -> bool:
+    if c in (0xFE0E, 0xFE0F) and previous is not None and previous > 0x20 and not _is_control_or_hidden(previous, None):
+        return False
+    return (c < 0x20 and c not in (0x09, 0x0A, 0x0D)) or c == 0x7F or 0x80 <= c <= 0x9F or is_hidden(c) or c in (0x200C, 0x200D)
 
 
 _Line: TypeAlias = tuple[int, str]
@@ -220,19 +223,34 @@ class _Reader:
         if depth > MAX_YAML_DEPTH:
             raise _deep()
         if text[0] in ("[", "{"):
-            source = text
-            while True:
-                try:
-                    flow = _Flow(source)
-                    value = flow.value(depth)
-                    flow.end()
-                except _EndOfFlow:
-                    if self._pos >= len(self._lines):
-                        raise FadenYamlError("A bracket in the YAML is not closed.") from None
-                    source += " " + self._lines[self._pos][1]
-                    self._pos += 1
-                else:
-                    return value
+            # A flow value may go on over the next lines; it takes them as it needs them, each after a space, and reads
+            # nothing twice. (Starting over with each added line took quadratic time.) `ends`: where the line text and each
+            # added line end.
+            ends = [len(text)]
+            following = self._pos
+
+            def more() -> str | None:
+                nonlocal following
+                if following >= len(self._lines):
+                    return None
+                line = self._lines[following][1]
+                following += 1
+                ends.append(ends[-1] + 1 + len(line))
+                return line
+
+            flow = _Flow(text, more)
+            try:
+                value = flow.value(depth)
+            except _EndOfFlow:
+                raise FadenYamlError("A bracket in the YAML is not closed.") from None
+            # The value ends on the line where its bracket closes: that line takes nothing after it, and the lines read past
+            # it are not used.
+            line = 0
+            while ends[line] < flow.position:
+                line += 1
+            flow.end(ends[line])
+            self._pos += line
+            return value
         if text[0] in ('"', "'"):
             end = _quote_end(text, 0)
             if end < 0:
@@ -293,8 +311,15 @@ def _indicator(text: str) -> None:
 
 def _quote_end(text: str, start: int) -> int:
     """The index of the quote that closes the one at `start`; -1 when there is none."""
+    return _quote_scan(text, start, start + 1)[0]
+
+
+def _quote_scan(text: str, start: int, from_: int) -> tuple[int, int]:
+    """Looks for the end of the quoted scalar that starts at `start`, from `from_` on: the first is its closing quote, or -1 when
+    the text ends first; the second is where to go on once more text is added (past an escaped character, so nothing is read
+    twice)."""
     quote = text[start]
-    i = start + 1
+    i = from_
     while i < len(text):
         if quote == '"' and text[i] == "\\":
             i += 1
@@ -302,9 +327,9 @@ def _quote_end(text: str, start: int) -> int:
             if quote == "'" and i + 1 < len(text) and text[i + 1] == "'":
                 i += 2  # '' is a quote in a single-quoted scalar
                 continue
-            return i
+            return i, i + 1
         i += 1
-    return -1
+    return -1, i
 
 
 def _quoted(token: str) -> str:
@@ -401,16 +426,52 @@ class _EndOfFlow(Exception):  # noqa: N818 - TypeScript's `EndOfFlow`
 
 
 class _Flow:
-    """A flow collection (`[a, b]`, `{k: v}`) in one string."""
+    """A flow collection (`[a, b]`, `{k: v}`). Where its text ends inside it, `more` gives the next line, which comes after a
+    space; None: there is none. The text read so far is never read again."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, more: Callable[[], str | None] | None = None) -> None:
         self._text = text
         self._at = 0
+        self._more = more
 
-    def end(self) -> None:
+    @property
+    def position(self) -> int:
+        """Where the value read so far ends."""
+        return self._at
+
+    def end(self, limit: int | None = None) -> None:
+        """Nothing but spaces and tabs may follow the value up to `limit` (the end of its line; default: of the text)."""
         self._space()
-        if self._at < len(self._text):
+        if self._at < (len(self._text) if limit is None else limit):
             raise FadenYamlError("A flow value in the YAML is followed by more text.")
+
+    def _grow(self) -> bool:
+        """Adds the next lines, at least as much text as there is already (so the text is copied a bounded number of times), or
+        all that are left; False when none is left."""
+        if self._more is None:
+            return False
+        added: list[str] = []
+        size = 0
+        want = max(len(self._text), 64)
+        while size < want:
+            line = self._more()
+            if line is None:
+                break
+            added.append(" " + line)
+            size += 1 + len(line)
+        if size == 0:
+            return False
+        self._text += "".join(added)
+        return True
+
+    def _space_or_more(self) -> bool:
+        """Skips spaces and tabs; at the end of the text it adds lines first. Then False when the text has ended."""
+        self._space()
+        while self._at >= len(self._text):
+            if not self._grow():
+                return False
+            self._space()
+        return True
 
     def _space(self) -> None:
         while self._at < len(self._text) and self._text[self._at] in (" ", "\t"):
@@ -419,16 +480,14 @@ class _Flow:
     def value(self, depth: int) -> YamlValue:  # noqa: PLR0915
         if depth > MAX_YAML_DEPTH:
             raise _deep()
-        self._space()
-        if self._at >= len(self._text):
+        if not self._space_or_more():
             raise _EndOfFlow
         c = self._text[self._at]
         if c == "[":
             self._at += 1
             items: list[YamlValue] = []
             while True:
-                self._space()
-                if self._at >= len(self._text):
+                if not self._space_or_more():
                     raise _EndOfFlow
                 if self._text[self._at] == "]":
                     self._at += 1
@@ -439,8 +498,7 @@ class _Flow:
             self._at += 1
             mapping: dict[str, YamlValue] = {}
             while True:
-                self._space()
-                if self._at >= len(self._text):
+                if not self._space_or_more():
                     raise _EndOfFlow
                 if self._text[self._at] == "}":
                     self._at += 1
@@ -448,35 +506,39 @@ class _Flow:
                 key = self.value(depth + 1)
                 if not isinstance(key, str):
                     raise FadenYamlError("A key in a flow map of the YAML is not text.")
-                self._space()
-                if self._at < len(self._text) and self._text[self._at] == ":":
+                if self._space_or_more() and self._text[self._at] == ":":
                     self._at += 1
                     mapping[key] = self.value(depth + 1)
                 else:
                     mapping[key] = None
                 self._separator("}")
         if c in ('"', "'"):
-            end = _quote_end(self._text, self._at)
-            if end < 0:
-                raise _EndOfFlow
+            end, following = _quote_scan(self._text, self._at, self._at + 1)
+            while end < 0:
+                if not self._grow():
+                    raise _EndOfFlow
+                end, following = _quote_scan(self._text, self._at, following)
             token = self._text[self._at : end + 1]
             self._at = end + 1
             return _quoted(token)
         start = self._at
-        text = self._text
-        while self._at < len(text) and text[self._at] not in (",", "]", "}"):
-            if text[self._at] == ":" and (self._at + 1 == len(text) or text[self._at + 1] in (" ", ",", "]", "}")):
+        while True:
+            text = self._text
+            while self._at < len(text) and text[self._at] not in (",", "]", "}"):
+                if text[self._at] == ":" and (self._at + 1 == len(text) or text[self._at + 1] in (" ", ",", "]", "}")):
+                    break
+                self._at += 1
+            # a scalar at the end of the text goes on in the next line (a ":" there ends it: the next line comes after a space)
+            if self._at < len(self._text) or not self._grow():
                 break
-            self._at += 1
-        scalar = text[start : self._at].strip(_JS_WHITESPACE)
+        scalar = self._text[start : self._at].strip(_JS_WHITESPACE)
         if len(scalar) == 0:
             return None
         _indicator(scalar)
         return _plain(scalar)
 
     def _separator(self, close: str) -> None:
-        self._space()
-        if self._at >= len(self._text):
+        if not self._space_or_more():
             raise _EndOfFlow
         if self._text[self._at] == ",":
             self._at += 1

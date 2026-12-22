@@ -579,6 +579,8 @@ def _kind_of(relative: str) -> str:
             return _COPY
         if len(parts) == 2 and _is_log(name, "placements.jsonl"):
             return _COPY
+        if relative == "provenance/policies.json":
+            return _COPY  # the last marking rule each server gave, by server address and agent (0.3.4)
     return _UNKNOWN
 
 
@@ -986,7 +988,10 @@ def _readme_kinds(files: _PersonsFiles) -> list[str]:
                 )
             )
         elif kind == "provenance":
-            lines.append("- provenance/: the records of where your own AI's text went, as this device keeps them, and their log.")
+            lines.append(
+                "- provenance/: the records of where your own AI's text went, as this device keeps them, and their log; "
+                "policies.json: the last marking rule each server gave, by server address and agent."
+            )
         else:
             lines.append(f"- {kind}/")
     for exported in sorted(files.exported_app_folders.values(), key=str.lower):

@@ -3,19 +3,19 @@ SimilarityEditClassifier.
 
 PARITY: `EditSimilarityOptions` is two keyword-only parameters here (`min_similarity`, `media_type`), as PORTING.md section 3
 has options objects. A word's `start` and the sentence ends index the normalised text by code point; TypeScript indexes UTF-16
-units, consistently, so the words, sentences and slices agree. `word_cost` takes the length test and the denominator from the
-UTF-16 length, as TypeScript's `.length` does, and the edit distance from the code points (`[...x]`), so a word with
-characters outside the Basic Multilingual Plane costs what it costs there. The reason's percentage rounds half up, as
-`Math.round` does (Python's `round` rounds half to even).
+units, consistently, so the words, sentences and slices agree. `_word_distance` takes the length test and the denominator
+from the UTF-16 length, as TypeScript's `.length` does, and the edit distance from the code points (`codePoints`), so a word
+with characters outside the Basic Multilingual Plane costs what it costs there; so does the bound on character pairs
+(`_character_cells`). The reason's percentage rounds half up, as `Math.round` does (Python's `round` rounds half to even).
 """
 
 from __future__ import annotations
 
 import math
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, TypeVar
+from typing import Final
 
 from fadenstack.client import EditKind, normalize_text
 from fadenstack.provenance.content import is_cjk
@@ -24,10 +24,13 @@ from fadenstack.provenance.types import EditClassification, EditClassifier, Edit
 
 __all__ = ["edit_similarity", "similarity_classifier", "suggest_edit_kind"]
 
-_T = TypeVar("_T")
-
 _MAX_CELLS: Final = 4_000_000
 """Above this many word pairs (or sentence pairs) the texts are not compared: `rewritten`."""
+_MAX_CHARACTER_CELLS: Final = 256_000_000
+"""Above this many character pairs in the words that are compared character by character (words of lengths at most three
+apart), the texts are not compared either: `rewritten`. Word pairs alone do not bound the work, since one long word compares
+every character with every character of another. Prose within `_MAX_CELLS` stays well below it. TypeScript:
+`MAX_CHARACTER_CELLS`."""
 _DEFAULT_MIN: Final = 0.85
 _SENTENCE_MARK: Final = ".!?\u3002\uff01\uff1f"
 _JOINER: Final = "'\u2019-"
@@ -114,30 +117,95 @@ def _sentence_count(normal: str) -> int:
     return len(_sentence_ends(text)) + (0 if text[-1] in _SENTENCE_MARK else 1)
 
 
-def _distance(a: Sequence[_T], b: Sequence[_T], cost: Callable[[_T, _T], float]) -> float:
-    """Edit distance between two sequences; `cost` prices a substitution (0 to 1)."""
-    previous: list[float] = list(range(len(b) + 1))
-    for i in range(1, len(a) + 1):
-        current: list[float] = [float(i)]
-        for j in range(1, len(b) + 1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost(a[i - 1], b[j - 1])))
-        previous = current
-    return previous[len(b)]
-
-
 def _utf16_len(text: str) -> int:
     return sum(2 if ord(c) > 0xFFFF else 1 for c in text)
 
 
-def _word_cost(x: str, y: str) -> float:
-    """What replacing one word by another costs: how far apart they are in characters, so a typo fixed costs a fraction."""
-    if x == y:
-        return 0
-    lx = _utf16_len(x)
-    ly = _utf16_len(y)
-    if abs(lx - ly) > 3:
-        return 1
-    return min(1.0, _distance(list(x), list(y), lambda p, q: 0 if p == q else 1) / max(lx, ly))
+def _word_distance(a: Sequence[str], b: Sequence[str]) -> float:
+    """The word-level edit distance. Replacing one word by another costs how far apart they are in characters, so a typo fixed
+    costs a fraction: 0 for the same word, 1 for words more than three characters apart in length, else their edit distance by
+    code point over the longer word's length (the lengths in UTF-16 units, as TypeScript's `.length`). Each word of `b` is read
+    into its bit masks once (`_Characters`). TypeScript: `wordDistance`."""
+    la = [_utf16_len(w) for w in a]
+    lb = [_utf16_len(w) for w in b]
+    characters: dict[str, _Characters] = {}
+    previous = [float(j) for j in range(len(b) + 1)]
+    for i, x in enumerate(a, 1):
+        lx = la[i - 1]
+        current = [float(i)]
+        for j, y in enumerate(b, 1):
+            ly = lb[j - 1]
+            if x == y:
+                cost = 0.0
+            elif abs(lx - ly) > 3:
+                cost = 1.0
+            else:
+                of_y = characters.get(y)
+                if of_y is None:
+                    of_y = characters[y] = _Characters(y)
+                cost = min(1.0, of_y.distance(x) / max(lx, ly))
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost))
+        previous = current
+    return previous[len(b)]
+
+
+class _Characters:
+    """A word's code points as bit masks, to give its edit distance to another word by code point (insert, delete and replace
+    each cost 1) in one pass over the other word: the bit-parallel method of G. Myers (1999), in H. Hyyrö's form for the whole of
+    both words (2003). The same distances as the table of every character with every other, in a fraction of the time for long
+    words."""
+
+    __slots__ = ("_full", "_length", "_masks", "_top")
+
+    def __init__(self, word: str) -> None:
+        masks: dict[str, int] = {}
+        for k, c in enumerate(word):
+            masks[c] = masks.get(c, 0) | 1 << k
+        self._masks = masks
+        self._length = len(word)
+        self._full = (1 << self._length) - 1
+        self._top = 1 << (self._length - 1) if self._length else 0
+
+    def distance(self, other: str) -> int:
+        """The edit distance from `other` to this word, by code point."""
+        if self._length == 0:
+            return len(other)
+        masks, full, top = self._masks, self._full, self._top
+        positive = full  # the vertical differences of the column that are +1, as bits
+        negative = 0  # those that are -1
+        score = self._length
+        for c in other:
+            equal = masks.get(c, 0)
+            vertical = equal | negative
+            horizontal = (((equal & positive) + positive) ^ positive) | equal
+            up = negative | (~(horizontal | positive) & full)
+            down = positive & horizontal
+            if up & top:
+                score += 1
+            elif down & top:
+                score -= 1
+            up = ((up << 1) | 1) & full  # the top row grows by one with each character
+            down = (down << 1) & full
+            positive = down | (~(vertical | up) & full)
+            negative = up & vertical
+        return score
+
+
+def _character_cells(a: Sequence[str], b: Sequence[str]) -> int:
+    """At most how many character pairs `_word_distance` compares for every word of `a` against every word of `b`: the products
+    of the lengths of the words at most three characters apart in length. TypeScript: `characterCells`."""
+    by_length: dict[int, int] = {}  # length: the sum of the lengths of b's words of that length
+    for w in b:
+        n = _utf16_len(w)
+        by_length[n] = by_length.get(n, 0) + n
+    cells = 0
+    for w in a:
+        n = _utf16_len(w)
+        for d in range(-3, 4):
+            cells += n * by_length.get(n + d, 0)
+        if cells > _MAX_CHARACTER_CELLS:
+            break
+    return cells
 
 
 def _measure(a: Sequence[str], b: Sequence[str]) -> tuple[float, int] | None:
@@ -145,9 +213,9 @@ def _measure(a: Sequence[str], b: Sequence[str]) -> tuple[float, int] | None:
     longest = max(len(a), len(b))
     if longest == 0:
         return (0.0, longest)
-    if len(a) * len(b) > _MAX_CELLS:
+    if len(a) * len(b) > _MAX_CELLS or _character_cells(a, b) > _MAX_CHARACTER_CELLS:
         return None
-    return (_distance(a, b, _word_cost), longest)
+    return (_word_distance(a, b), longest)
 
 
 def _similarity(a: Sequence[str], b: Sequence[str]) -> float | None:

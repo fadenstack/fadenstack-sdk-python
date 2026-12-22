@@ -279,3 +279,29 @@ async def test_from_a_gateway_that_names_no_user_this_apps_removal_takes_this_ag
     assert await a.list_sessions() == []
     assert len(await b.list_sessions()) == 1
     assert [x.tool for x in await b.list_approvals()] == ["write_page"]
+
+
+async def test_what_modules_keep_in_memory_is_forgotten_after_the_removal_and_one_that_fails_stops_none() -> None:
+    # `AgentBuilder.add_my_data_removal` (0.3.4): the provenance module drops the marking rules it holds for the person.
+    told: list[tuple[str, DataScope, bool]] = []
+
+    def failing(_scope: DataScope) -> None:
+        raise RuntimeError("a module that fails")
+
+    async def watching(scope: DataScope) -> None:
+        told.append(("async", scope, exists("apps")))
+
+    def configure(builder: AgentBuilder) -> AgentBuilder:
+        builder.use_approvals(_approve).use_secret_protector(PROTECTOR)
+        builder.add_my_data_removal(failing)
+        builder.add_my_data_removal(watching)
+        return builder.add_my_data_removal(lambda scope: told.append(("plain", scope, exists("apps"))))
+
+    gw = gateway()
+    agent = await agent_for(gw, "anna@example.com", configure, agent=AGENT_A, memory_sessions=False)
+    await seed_own(agent, "A's chat")
+
+    await agent.delete_my_data(MyDataOptions(scope=DataScope.ALL_APPS))
+
+    # each ran once, in order, after the person's data was gone
+    assert told == [("async", DataScope.ALL_APPS, False), ("plain", DataScope.ALL_APPS, False)]

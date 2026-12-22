@@ -1,5 +1,5 @@
-"""`write_owner_only`: the file every store keeps a secret in (tokens, stored approvals). .NET:
-`Fadenstack.Client.Tests/SecretFileTests.cs`.
+"""`write_owner_only`: the file every store keeps a secret in (tokens, stored approvals); `write_new_owner_only` for a file that
+must not be there yet (a key). .NET: `Fadenstack.Client.Tests/SecretFileTests.cs`.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from fadenstack.secrets import read_kept, read_shared, write_owner_only
-from fadenstack.secrets.secret_protection import owner_only_failed
+from fadenstack.secrets.secret_protection import owner_only_failed, write_new_owner_only
 
 
 def test_writers_at_once_never_clash_and_never_tear_the_file(tmp_path: Path) -> None:
@@ -66,6 +66,31 @@ def test_writers_at_once_never_clash_and_never_tear_the_file(tmp_path: Path) -> 
     assert list(tmp_path.iterdir()) == [target]  # no temporary file left behind
 
 
+def _write_new(target: Path, number: int, start: threading.Barrier, written: list[bool | None]) -> None:
+    start.wait()
+    written[number] = write_new_owner_only(target, bytes([number]))
+
+
+def test_of_several_writers_of_a_new_file_exactly_one_writes_it(tmp_path: Path) -> None:
+    for round_number in range(50):
+        target = tmp_path / f"x.key{round_number}"
+        start = threading.Barrier(6)
+        written: list[bool | None] = [None] * 6
+        threads = [threading.Thread(target=_write_new, args=(target, i, start, written)) for i in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert sorted(written, key=bool) == [False] * 5 + [True]  # none threw
+        first = written.index(True)
+        assert target.read_bytes() == bytes([first])  # the one that was told so
+        assert not write_new_owner_only(target, bytes([99]))
+        assert target.read_bytes() == bytes([first])
+        assert list(tmp_path.iterdir()) == [target]  # no temporary file left behind
+        target.unlink()
+
+
 def test_the_file_is_made_owner_only_while_it_is_still_empty(tmp_path: Path) -> None:
     target = tmp_path / "x.token"
     length_when_restricted: list[int] = []
@@ -104,6 +129,8 @@ def test_on_macos_and_linux_the_file_is_the_owners_only(tmp_path: Path) -> None:
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     write_owner_only(target, b"again")  # replacing keeps it so
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert write_new_owner_only(tmp_path / "x.key", b"secret")
+    assert stat.S_IMODE((tmp_path / "x.key").stat().st_mode) == 0o600
 
 
 async def test_a_missing_file_reads_as_nothing_kept_and_a_present_one_as_its_bytes(tmp_path: Path) -> None:

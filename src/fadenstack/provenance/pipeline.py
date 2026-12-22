@@ -20,6 +20,7 @@ import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from types import MappingProxyType
 from typing import Final, NoReturn, TypeVar
 
@@ -27,6 +28,7 @@ from fadenstack.agents.approvals import js_trim
 from fadenstack.client import (
     MARK_LAYERS,
     EditKind,
+    FadenstackApiError,
     FadenstackError,
     GovernanceNotice,
     LayerOutcome,
@@ -47,6 +49,7 @@ from fadenstack.client import (
 )
 from fadenstack.client.provenance import OnMissing
 from fadenstack.client.provenance.receipts import ReferenceReceiptNote, SignedReceiptNote
+from fadenstack.provenance.backend import ServerBackend
 from fadenstack.provenance.content import (
     data_url_bytes,
     is_code,
@@ -92,6 +95,7 @@ __all__ = [
     "ProvenanceEntryTypes",
     "ProvenanceRefusedError",
     "ProvenanceUnmarkedError",
+    "marking_switched_off",
     "place_content",
     "refusal_message",
 ]
@@ -149,6 +153,13 @@ class PlaceContext:
     tool: str
     policy: Callable[[], Awaitable[ProvenancePolicy]]
     backend: ProvenanceBackend
+    policy_unread: Callable[[], bool] | None = None
+    """After `policy()`: the rule could not be read and none was kept, so the contract's defaults are in use (056). TypeScript:
+    `policyUnread`."""
+    own_ai: bool = False
+    """The person's own AI, signing on this device (no server, the module's device backend): content the device cannot sign, or
+    whose record it cannot keep (a locked key, a full disk), goes as it is, with the app told (`provenance_unsigned`), not
+    refused. 0.3.4. TypeScript: `ownAi`."""
     call_id: str | None = None
     """TypeScript: `callId`."""
     argument: str | None = None
@@ -241,6 +252,10 @@ class _Done:
     exempt_because: ExemptReason | None
     failure: str | None = None
     """The insert failed after the record was signed: its error's name (`PlacementReport.failure`)."""
+    marking_off: bool = False
+    """Placed without the mark: the server the person signed in to adds none (`provenance_off`)."""
+    unsigned: bool = False
+    """Placed without the mark: the person's own AI, and this device could not sign the record or keep it."""
 
 
 @dataclass(slots=True)
@@ -273,7 +288,10 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
     and for pictures, the label while the policy asks for one) are checked as far as they can be before anything is signed; the
     server signs a record by the content's hash; the markers prepare the content (only with a signed record: no mark carries
     an id the server does not know); the host inserts it; the markers attach their marks and say whether they held; the
-    placement is recorded and reported -- which layers held, and why the others did not. With the policy's `on_missing:
+    placement is recorded and reported -- which layers held, and why the others did not. Content the record cannot be signed for
+    is not placed, whatever the policy says: the refusal is recorded and told to the user (`provenance_refused`), and nothing is
+    reported (0.3.4); except where the server the person signed in to adds no marks (`provenance_off`, placed as it is and said
+    so) and on the person's own AI (`provenance_unsigned`, the same). With the policy's `on_missing:
     refuse`, content a needed layer is not possible for is not placed, nothing is signed or reported, and the refusal is
     recorded and told to the user; when a needed layer's markers fail to prepare the content, the record is signed already, so
     that refusal is also reported as not written, as a failed insert is. An insert that fails after the record was signed is
@@ -351,6 +369,13 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
         return await _finish(
             settings, ctx, result, _Done(base=base, layers=layers, missing=(), signed=None, exempt_because=exempt_because)
         )
+    # The organisation's rule could not be read, and none was kept for this server: the defaults apply, never in silence (056).
+    if ctx.policy_unread is not None and ctx.policy_unread() and ctx.notice is not None:
+        await ctx.notice(
+            GovernanceNotice(
+                outcome="provenance_policy_unread", stage="tool", category="provenance", message=_POLICY_UNREAD_MESSAGE
+            )
+        )
 
     own = [m for m in settings.markers if _supports(m, sink, media_type)]
     labels = (
@@ -383,15 +408,34 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
     if policy.on_missing == OnMissing.REFUSE and before:
         await _refuse(ctx, base, before)
 
-    signed = await _sign(ctx, content, media_type, edit_kind, receipt, receipt_id)
-    if signed is None:
-        unsigned: list[MissingLayer] = []
-        if needs.metadata and not any(m.layer == MarkLayer.METADATA for m in before):
-            unsigned.append(MissingLayer(MarkLayer.METADATA, SIGNED_RECORD_METHOD, ReasonCode.SERVER_UNAVAILABLE))
+    # The signed record is required whatever `on_missing` says (0.3.4): without it no mark can name a record, and nobody could
+    # check the content later. With a server, content it cannot be made for is refused, and the app is told why
+    # (`provenance_refused`). `on_missing` still decides for the layers that depend on the model or the place (the watermark, a
+    # carrier, the label). ASVS 5.0 V2.3 (business logic): the rule holds for every caller; only the signed-in server's own
+    # answer that it adds no marks, or the person's own device that cannot sign, lets content go without one, and says so.
+    signing = await _sign(ctx, content, media_type, edit_kind, receipt, receipt_id)
+    marking_off = signing is _Signing.MARKING_OFF
+    unsigned = signing is _Signing.UNSIGNED
+    signed = signing if isinstance(signing, SignedRecord) else None
+    if marking_off:
+        # The server the person signed in to adds no AI marks: its provenance module is not switched on (a recorded setting).
+        # The content is placed without the mark, and the app is told, so it can say so.
+        if ctx.notice is not None:
+            await ctx.notice(
+                GovernanceNotice(outcome="provenance_off", stage="tool", category="provenance", message=_MARKING_OFF_MESSAGE)
+            )
+    elif unsigned:
+        # The person's own AI: this device could not sign the record or keep it. The content is placed without the mark, and the
+        # app is told, so the person can say where they use it that it is AI-generated. The next placement tries the key again.
+        if ctx.notice is not None:
+            await ctx.notice(
+                GovernanceNotice(outcome="provenance_unsigned", stage="tool", category="provenance", message=_UNSIGNED_MESSAGE)
+            )
+    elif signed is None:
+        lost_record = [MissingLayer(MarkLayer.METADATA, SIGNED_RECORD_METHOD, ReasonCode.SERVER_UNAVAILABLE)]
         if needs.label and not any(m.layer == MarkLayer.LABEL for m in before):
-            unsigned.append(MissingLayer(MarkLayer.LABEL, _Methods.LABEL, ReasonCode.SERVER_UNAVAILABLE))
-        if policy.on_missing == OnMissing.REFUSE and unsigned:
-            await _refuse(ctx, base, unsigned)
+            lost_record.append(MissingLayer(MarkLayer.LABEL, _Methods.LABEL, ReasonCode.SERVER_UNAVAILABLE))
+        await _refuse(ctx, base, lost_record)
 
     record: ProvenanceRecord | None = None
     if signed is not None:
@@ -489,7 +533,16 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
                 )
 
     # What the pipeline knows itself: no record, no host marker, the watermark when no marker said.
-    if record is None:
+    if record is None and (marking_off or unsigned):
+        outcomes.append(
+            _Outcome(
+                layer=MarkLayer.METADATA,
+                method=SIGNED_RECORD_METHOD,
+                applied=False,
+                detail=_MARKING_OFF_DETAIL if marking_off else _UNSIGNED_DETAIL,
+            )
+        )
+    elif record is None:
         outcomes.append(
             _Outcome(layer=MarkLayer.METADATA, method=SIGNED_RECORD_METHOD, applied=False, reason=ReasonCode.SERVER_UNAVAILABLE)
         )
@@ -509,9 +562,19 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
         if needs.of(layer) and lost_before is not None and not any(o.layer == layer and o.counts for o in outcomes):
             outcomes.append(_Outcome(layer=layer, method=lost_before.method, applied=False, reason=lost_before.reason))
     if record is None and needs.label and not any(o.layer == MarkLayer.LABEL for o in outcomes):
-        outcomes.append(
-            _Outcome(layer=MarkLayer.LABEL, method=_Methods.LABEL, applied=False, reason=ReasonCode.SERVER_UNAVAILABLE)
-        )
+        if marking_off or unsigned:
+            outcomes.append(
+                _Outcome(
+                    layer=MarkLayer.LABEL,
+                    method=_Methods.LABEL,
+                    applied=False,
+                    detail=_MARKING_OFF_DETAIL if marking_off else _UNSIGNED_DETAIL,
+                )
+            )
+        else:
+            outcomes.append(
+                _Outcome(layer=MarkLayer.LABEL, method=_Methods.LABEL, applied=False, reason=ReasonCode.SERVER_UNAVAILABLE)
+            )
     sorted_outcomes = _sort_by_layer(outcomes)
 
     missing: list[MissingLayer] = []
@@ -527,7 +590,15 @@ async def place_content(  # noqa: PLR0915 - one flow, as TypeScript's
             missing.append(MissingLayer(layer, lost.method, lost.reason))
         else:
             missing.append(known if known is not None else MissingLayer(layer, "none", None))
-    done = _Done(base=base, layers=sorted_outcomes, missing=missing, signed=signed, exempt_because=None)
+    done = _Done(
+        base=base,
+        layers=sorted_outcomes,
+        missing=missing,
+        signed=signed,
+        exempt_because=None,
+        marking_off=marking_off,
+        unsigned=unsigned,
+    )
     if failed_insert is not None:
         with contextlib.suppress(Exception):  # the insert's error is the one to tell
             await _finish(
@@ -619,14 +690,16 @@ async def _finish(settings: PipelineSettings, ctx: PlaceContext, result: T | Non
         fields["written"] = False
         fields["failure"] = done.failure
     report = PlacementReport.model_validate(fields)
-    reported = True
-    try:
-        async with asyncio.timeout(_REPORT_TIMEOUT):
-            await ctx.backend.report_placement(report)
-    except Exception as error:
-        reported = False
-        if ctx.report_failed is not None:
-            ctx.report_failed(error)
+    # With marking switched off on the server there is nothing it takes a report for.
+    reported = not done.marking_off
+    if reported:
+        try:
+            async with asyncio.timeout(_REPORT_TIMEOUT):
+                await ctx.backend.report_placement(report)
+        except Exception as error:
+            reported = False
+            if ctx.report_failed is not None:
+                ctx.report_failed(error)
     exempt = done.exempt_because is not None
     if ctx.record is not None:
         await ctx.record(
@@ -644,6 +717,8 @@ async def _finish(settings: PipelineSettings, ctx: PlaceContext, result: T | Non
                 "length_class": base.length,
                 "exempt": exempt,
                 "exempt_because": done.exempt_because,
+                **({"marking_off": True} if done.marking_off else {}),
+                **({"unsigned": True} if done.unsigned else {}),
                 "classified": (
                     {"from": base.classified.from_, "to": base.classified.to, "reason": base.classified.reason}
                     if base.classified is not None
@@ -687,6 +762,8 @@ async def _finish(settings: PipelineSettings, ctx: PlaceContext, result: T | Non
         edit_kind=base.edit_kind,
         layers=tuple(layers),
         missing=tuple(done.missing),
+        marking_off=done.marking_off,
+        unsigned=done.unsigned,
     )
 
 
@@ -769,6 +846,37 @@ def _exempt_reason(edit_kind: EditKind, media_type: str, text: str | None, polic
     return None
 
 
+class _Signing(Enum):
+    """What `_sign` gives when there is no record: why the content may go without one."""
+
+    MARKING_OFF = "marking-off"
+    """The server the person signed in to says marking is switched off there."""
+    UNSIGNED = "unsigned"
+    """The person's own AI's device could not sign the record or keep it."""
+
+
+_MARKING_OFF_MESSAGE: Final = "Placed without an AI mark: the organisation's server adds no AI marks."
+"""What the app is told when content goes without its mark because the server adds none (`provenance_off`)."""
+_MARKING_OFF_DETAIL: Final = "marking switched off on the server"
+_UNSIGNED_MESSAGE: Final = "Placed without an AI mark: this device could not sign it."
+"""What the app is told on the person's own AI when this device could not sign the record or keep it (`provenance_unsigned`)."""
+_UNSIGNED_DETAIL: Final = "this device could not sign the record"
+_POLICY_UNREAD_MESSAGE: Final = "The organisation's marking rule could not be read: placed only with its signed record."
+"""What the app is told when the marking rule could not be read and none was kept (`provenance_policy_unread`)."""
+
+
+def marking_switched_off(backend: ProvenanceBackend, error: BaseException) -> bool:
+    """Whether the server the person signed in to (the module's `ServerBackend`) answered that it adds no AI marks: 503 with the
+    code `provenance_off`, exactly, which the gateway gives while its provenance module is not switched on (a recorded setting).
+    Any other fault, a 404 too, and any answer of a host's own backend, is not. TypeScript: `markingSwitchedOff` (internal)."""
+    return (
+        isinstance(backend, ServerBackend)
+        and isinstance(error, FadenstackApiError)
+        and error.status == 503
+        and error.code == "provenance_off"
+    )
+
+
 async def _sign(  # noqa: PLR0917 - as TypeScript's
     ctx: PlaceContext,
     content: str | bytes,
@@ -776,9 +884,10 @@ async def _sign(  # noqa: PLR0917 - as TypeScript's
     edit_kind: EditKind,
     receipt: ReceiptNote | None,
     receipt_id: str | None,
-) -> SignedRecord | None:
+) -> SignedRecord | _Signing | None:
     """The server's signed record of the placement, by the content's hash only -- and for HTML and Markdown the hash of the
-    text a reader sees, so the words copied out of the host find it; None when it did not sign one."""
+    text a reader sees, so the words copied out of the host find it; None when it did not sign one, `MARKING_OFF` when the
+    server says marking is switched off there, and `UNSIGNED` when the person's own AI's device could not sign it."""
     sha = await text_sha256(content) if isinstance(content, str) else await bytes_sha256(content)
     text_sha = await reader_text_sha256(content, media_type) if isinstance(content, str) else None
     # The agent's model writes its text, not its pictures.
@@ -798,9 +907,13 @@ async def _sign(  # noqa: PLR0917 - as TypeScript's
         async with asyncio.timeout(_SIGN_TIMEOUT):
             signed = await ctx.backend.sign_record(request)
         # Marks carry the id: one that is not the server's kind of id is no record to carry.
-        return signed if is_record_id(getattr(getattr(signed, "record", None), "id", None)) else None
-    except Exception:
-        return None
+        if is_record_id(getattr(getattr(signed, "record", None), "id", None)):
+            return signed
+        return _Signing.UNSIGNED if ctx.own_ai else None
+    except Exception as error:
+        if marking_switched_off(ctx.backend, error):
+            return _Signing.MARKING_OFF
+        return _Signing.UNSIGNED if ctx.own_ai else None
 
 
 def _to_outcome(layer: MarkLayer, outcome: MarkOutcome, counts: bool) -> _Outcome:

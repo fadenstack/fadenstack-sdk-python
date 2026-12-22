@@ -868,7 +868,11 @@ def with_attachments(data: _Data, *, pictures: bool = True) -> str:
             value = _str(a, name)
             if value:
                 out += f' {name}="{_attr(value)}"'
-        content = "[A picture the user attached earlier; it is not sent again.]" if picture else _str(a, "content") or ""
+        content = (
+            "[A picture the user attached earlier; it is not sent again.]"
+            if picture
+            else clean_untrusted(_str(a, "content") or "")
+        )
         out += f">\n{_contained(content)}\n</attachment>\n\n"
     return out + text
 
@@ -883,8 +887,15 @@ def _contained(content: str) -> str:
     return _ATTACHMENT_TAG.sub(r"&lt;\1", content)
 
 
+_ATTR_BREAKS = re.compile("[\r\n\t\u2028\u2029]+")
+
+
 def _attr(value: str | None) -> str:
-    return (value or "").replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+    """A value on the attachment line (title, kind, source, reference). It stands outside every fence, and other people write it
+    (a file name, a page title). So it is cleaned like fenced content (`clean_untrusted`), a line break becomes a space, and a
+    quote or bracket cannot end it. TypeScript: `attr`. .NET: `ContextBuilder.Attr`."""
+    cleaned = _ATTR_BREAKS.sub(" ", clean_untrusted(value or ""))
+    return cleaned.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
 
 
 # ---- the read-back texts without read_result (ReadBackGuard; .NET `ContextBuilder.WithoutReadBack`) ------------------------
