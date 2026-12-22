@@ -13,8 +13,8 @@ import pytest
 
 from fadenstack.agents.agent import FadenstackAgent
 from fadenstack.agents.approvals import ApprovalDecision, ApprovalRequest
-from fadenstack.agents.builder import AgentBuilder
-from fadenstack.agents.my_data import DataScope
+from fadenstack.agents.builder import AgentBuilder, AppDescription
+from fadenstack.agents.my_data import DataScope, MyDataOptions
 from fadenstack.client import FadenstackClient
 from fadenstack.client.auth.tokens import login_with_password
 from fadenstack.client.storage import paths, person_folders
@@ -57,7 +57,9 @@ def gateway(server: str) -> FakeGateway:
     )
 
 
-async def agent_of(server: str, asked: list[str] | None = None, api: str | None = None) -> FadenstackAgent:
+async def agent_of(
+    server: str, asked: list[str] | None = None, api: str | None = None, app: str | None = None
+) -> FadenstackAgent:
     pages = Pages()
 
     async def always(request: ApprovalRequest) -> ApprovalDecision:
@@ -66,7 +68,8 @@ async def agent_of(server: str, asked: list[str] | None = None, api: str | None 
         return ApprovalDecision.approve_always()
 
     def configured(builder: AgentBuilder) -> AgentBuilder:
-        return builder.add_tools(pages.read, pages.write, pages.delete).use_approvals(always).use_secret_protector(PROTECTOR)
+        built = builder.add_tools(pages.read, pages.write, pages.delete).use_approvals(always).use_secret_protector(PROTECTOR)
+        return built if app is None else built.describe_app(AppDescription(name=app))
 
     fake = gateway(server)
     if api is None:
@@ -211,6 +214,32 @@ async def test_earlier_data_of_another_server_address_is_flagged_named_by_its_ad
     person_folders.reset_for_tests()
     again = await agent_of(A)
     assert not again.earlier_data_other_address
+    await again.dispose()
+
+
+async def test_each_app_tells_of_data_for_another_address_until_its_own_ok_and_none_once_it_was_removed() -> None:
+    first = await agent_of(B)
+    await chat(first)
+    await first.dispose()
+    person_folders.reset_for_tests()
+    agent = await agent_of(A)
+    assert agent.earlier_data_other_address
+    agent.acknowledge_earlier_data_other_address()
+    await agent.dispose()
+
+    person_folders.reset_for_tests()
+    other = await agent_of(A, app="Other app")  # another app of the same person: its own notice
+    assert other.earlier_data_other_address
+    await other.dispose()
+
+    person_folders.reset_for_tests()
+    on_b = await agent_of(B)  # the person signs in at the earlier address again and removes all of it there
+    await on_b.delete_my_data(MyDataOptions(scope=DataScope.ALL_APPS))
+    await on_b.dispose()
+
+    person_folders.reset_for_tests()
+    again = await agent_of(A, app="Other app")
+    assert not again.earlier_data_other_address  # what it would tell of is gone, though this app never said OK
     await again.dispose()
 
 

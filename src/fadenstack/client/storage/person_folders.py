@@ -85,6 +85,56 @@ def notice_file(person_folder: str) -> str:
     return os.path.join(person_folder, *NOTICE_PARTS)
 
 
+TOLD_FOLDER: Final = "told"
+"""The folder next to the notice flags that holds, per app, the notices it told the person of."""
+
+
+def told_file(flag: str, app_folder: str) -> str:
+    """The mark in a person's folder that an app told the person of the notice whose flag is `flag`:
+    `notices/told/<app>/<flag name>`, `app_folder` being the app's name made safe (`paths.safe_name`). The flag stays for the
+    person's other apps; this mark lives as long as it. .NET: `PersonFolderPreparer.ToldFile`."""
+    return os.path.join(os.path.dirname(flag), TOLD_FOLDER, app_folder, os.path.basename(flag))
+
+
+def mark_told(flag: str, app_folder: str) -> None:
+    """Notes that the app told the person of the notice `flag` (`told_file`). Raises `OSError` when it cannot be written.
+    .NET: `PersonFolderPreparer.MarkTold`."""
+    mark = told_file(flag, app_folder)
+    folder = os.path.dirname(mark)
+    os.makedirs(folder, exist_ok=True)
+    owner_only(folder, directory=True)
+    write_owner_only(mark, b"")
+
+
+def set_aside_left(users: str) -> bool:
+    """Whether set-aside data is still below `users`: a folder set aside whole (`aside.*`) or one marked as shared, not a link.
+    Once "Remove my data" took the last of it, no app tells of it any more. True when the folder cannot be read: the notice
+    stays. .NET: `PersonFolderPreparer.SetAsideLeft`."""
+    try:
+        with os.scandir(users) as scanned:
+            folders = [entry.path for entry in scanned if entry.is_dir(follow_symlinks=False)]
+        return any(not _is_link(folder) and not is_listable(folder) for folder in folders)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def other_address_left(users: str, *, key: str, new: str, earlier: str, owner: str) -> bool:
+    """Whether data of a server person (folder `new`, `s.<key>.<name>`) for another address of a server is still below `users`:
+    the folder an earlier version kept for the same id (`earlier`, its owner record `owner`), whose records name only other
+    servers, or a folder of the same id under another server key. Once "Remove my data" took it, no app tells of it any more.
+    True when it cannot be read. .NET: `PersonFolderPreparer.OtherAddressLeft`."""
+    try:
+        return _another_servers_folder(users, new, key) or (
+            earlier != new and classify_earlier(users, earlier, key, owner) == "theirs"
+        )
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def prepare(data_root: str, user_id: str, segment: str, legacy_segment: str, plain: bool) -> None:
     """Prepares the folder of `user_id` under `data_root`, once per process. An I/O or access error leaves things as they are,
     raises nothing, and is tried again at the next process start."""

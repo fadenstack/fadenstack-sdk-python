@@ -32,13 +32,13 @@ def _root(tmp_path: Path) -> Iterator[None]:
         yield
 
 
-async def new_agent() -> FadenstackAgent:
+async def new_agent(app: str = APP) -> FadenstackAgent:
     gateway = FakeGateway(
         users=USERS, principal=True, model=lambda _request: FakeReply(text="Done."), agents=[FakeAgent(slug=SLUG)]
     )
 
     def configure(builder: AgentBuilder) -> AgentBuilder:
-        return builder.use_secret_protector(PROTECTOR).describe_app(AppDescription(name=APP))
+        return builder.use_secret_protector(PROTECTOR).describe_app(AppDescription(name=app))
 
     return await agent_for(gateway, "anna@example.com", configure, agent=SLUG, memory_sessions=False)
 
@@ -81,10 +81,10 @@ async def test_the_notice_stays_true_at_the_next_start_when_it_was_not_acknowled
     assert second.earlier_data_set_aside
 
 
-async def started() -> FadenstackAgent:
+async def started(app: str = APP) -> FadenstackAgent:
     """A new start in a new process."""
     person_folders.reset_for_tests()
-    agent = await new_agent()
+    agent = await new_agent(app)
     await agent.start()
     return agent
 
@@ -136,10 +136,10 @@ async def test_a_store_that_refuses_the_told_record_shows_the_notice_again_at_th
     marked_folder()
     first = await started()
 
-    def refusing(_path: str) -> None:
+    def refusing(_flag: str, _app: str) -> None:
         raise PermissionError("access denied")
 
-    monkeypatch.setattr(os, "remove", refusing)
+    monkeypatch.setattr(person_folders, "mark_told", refusing)
     if call == "shown":
         first.earlier_data_shown()
         assert first.earlier_data_set_aside
@@ -150,6 +150,44 @@ async def test_a_store_that_refuses_the_told_record_shows_the_notice_again_at_th
 
     second = await started()
     assert second.earlier_data_set_aside
+
+
+async def shown_at_start(app: str, *, say_ok: bool = False) -> bool:
+    agent = await started(app)
+    shown = agent.earlier_data_set_aside
+    if say_ok:
+        agent.acknowledge_earlier_data_set_aside()
+        assert not agent.earlier_data_set_aside
+    return shown
+
+
+async def test_each_app_shows_the_notice_until_the_person_says_ok_in_that_app() -> None:
+    # One person, two apps on the device. An OK in one never answers for the other.
+    marked_folder()
+
+    assert await shown_at_start("Desktop", say_ok=True)
+    assert not await shown_at_start("Desktop")
+    assert await shown_at_start(APP)
+    assert await shown_at_start(APP, say_ok=True)
+    assert not await shown_at_start(APP)
+    assert not await shown_at_start("Desktop")
+
+
+async def test_once_what_was_set_aside_is_gone_no_app_tells_of_it() -> None:
+    marked_folder()
+    assert await shown_at_start(APP)
+    desktop = await started("Desktop")
+    assert desktop.earlier_data_set_aside
+    (aside,) = [i for i in await desktop.my_data_identities(DataScope.ALL_APPS) if i.set_aside]
+    principal = desktop.profile.principal
+    assert principal is not None
+    flag = person_folders.notice_file(paths.user_folder(principal.user_id))
+
+    assert paths.delete_under_data(os.path.join(paths.data_root(), "users", aside.folder))  # as "Remove my data" takes it
+
+    assert os.path.isfile(flag)  # noqa: ASYNC240 -- the flag stays with the person's data
+    assert not desktop.earlier_data_set_aside
+    assert not await shown_at_start(APP)
 
 
 async def test_nothing_set_aside_means_no_notice() -> None:

@@ -656,9 +656,9 @@ class FadenstackAgent:
         """True when the SDK set earlier data of this person's id aside, and the person has not yet acknowledged it. It happens
         when an older version kept the data of two ids in one folder, or a folder could not be told to belong to this id. The
         SDK moved that folder as it was, without opening it, and started a fresh one. Check it after `start`, show the notice,
-        call `earlier_data_shown`, and call `acknowledge_earlier_data_set_aside` when the person dismisses it. Until the app
-        has shown it, a new start shows it again. False when nobody is signed in, or when nothing was set aside. .NET:
-        `EarlierDataSetAside`."""
+        call `earlier_data_shown`, and call `acknowledge_earlier_data_set_aside` when the person dismisses it. Until this app
+        has shown it, a new start shows it again; each app of the person shows it once itself. False when nobody is signed in,
+        when nothing was set aside, or once "Remove my data" took what was. .NET: `EarlierDataSetAside`."""
         return self._notice_open(self._notice_flag(person_folders.notice_file))
 
     def acknowledge_earlier_data_set_aside(self) -> None:
@@ -673,8 +673,9 @@ class FadenstackAgent:
         yet acknowledged it: the folder an earlier version kept for this id names only other servers, or the same id has a
         folder of another server address. The SDK did not open it and keeps it apart; "Remove my data" offers it, named by that
         server's address. Check it after `start`, show the notice, call `earlier_data_shown`, and call
-        `acknowledge_earlier_data_other_address` when the person dismisses it. Until the app has shown it, a new start shows it
-        again. False when nobody is signed in, or when there is none. .NET: `EarlierDataOtherAddress`."""
+        `acknowledge_earlier_data_other_address` when the person dismisses it. Until this app has shown it, a new start shows it
+        again; each app of the person shows it once itself. False when nobody is signed in, when there is none, or once "Remove
+        my data" took it. .NET: `EarlierDataOtherAddress`."""
         return self._notice_open(self._notice_flag(person_folders.other_address_notice_file))
 
     def acknowledge_earlier_data_other_address(self) -> None:
@@ -684,11 +685,12 @@ class FadenstackAgent:
         self._acknowledge(self._notice_flag(person_folders.other_address_notice_file))
 
     def earlier_data_shown(self) -> None:
-        """The app has shown the notices (`earlier_data_set_aside`, `earlier_data_other_address`): each counts as told, and a new
-        start shows a notice only for earlier data found since. They stay true for this run until the person acknowledges
+        """The app has shown the notices (`earlier_data_set_aside`, `earlier_data_other_address`): each counts as told by this
+        app (`app_name`), and a new start of this app does not show it again. The person's other apps still show it, each once
+        itself (Compliance, 22 Dec 2026: nothing goes silently). They stay true for this run until the person acknowledges
         them. So a notice is told when the person sees it, not when the SDK finds the data: a start the app ends before it drew
-        the notice loses none (Compliance, 22 Dec 2026). Where the flag cannot be removed, the notice shows again at the next
-        start. TypeScript: `earlierDataShown`."""
+        the notice loses none. Where the mark cannot be written, the notice shows again at the next start. TypeScript:
+        `earlierDataShown`."""
         for flag in (
             self._notice_flag(person_folders.notice_file),
             self._notice_flag(person_folders.other_address_notice_file),
@@ -702,17 +704,33 @@ class FadenstackAgent:
         return None if principal is None else of(paths.user_folder(principal.user_id))
 
     def _notice_open(self, flag: str | None) -> bool:
+        if flag is None or flag in self._notices_acknowledged:
+            return False
+        if flag in self._notices_shown:
+            return True
         return (
-            flag is not None and flag not in self._notices_acknowledged and (flag in self._notices_shown or os.path.isfile(flag))
+            os.path.isfile(flag)
+            and not os.path.isfile(person_folders.told_file(flag, paths.safe_name(self.app_name)))
+            and self._notice_data_left(flag)
         )
 
+    def _notice_data_left(self, flag: str) -> bool:
+        """Whether what a notice tells of is still on the device: once "Remove my data" took it, no app tells of it."""
+        principal = self._profile.principal if self._profile is not None else None
+        if principal is None:
+            return False
+        if os.path.basename(flag) == person_folders.NOTICE_PARTS[-1]:
+            return person_folders.set_aside_left(os.path.join(paths.data_root(), "users"))
+        return paths.other_address_left(principal.user_id)
+
     def _told(self, flag: str | None) -> None:
-        """Marks a notice told: its flag goes, so a new start does not show it again."""
+        """Marks a notice told by this app: a new start of this app does not show it again. The flag stays for the person's
+        other apps."""
         if flag is None:
             return
         self._notices_shown.add(flag)
-        with contextlib.suppress(OSError):  # it could not be removed: the notice shows again at the next start
-            os.remove(flag)
+        with contextlib.suppress(OSError):  # it could not be written: the notice shows again at the next start
+            person_folders.mark_told(flag, paths.safe_name(self.app_name))
 
     def _acknowledge(self, flag: str | None) -> None:
         if flag is None:
