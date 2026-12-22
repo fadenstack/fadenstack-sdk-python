@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import secrets
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -45,7 +46,7 @@ from uuid import uuid4
 
 import httpx2
 
-from fadenstack.agents import TimestampingMode, TimestampingPolicy
+from fadenstack.agents import TimestampingMode, TimestampingPolicy, chat_removals
 from fadenstack.client import (
     DEFAULT_PROVENANCE_POLICY,
     PROVENANCE_CONTRACT,
@@ -59,6 +60,7 @@ from fadenstack.client import (
 )
 from fadenstack.client.logging import FadenstackLogger, write_log
 from fadenstack.client.provenance.contract import ModelInfo, ProvenanceRecordPayload, SystemInfo
+from fadenstack.client.storage import paths
 from fadenstack.provenance import device_store
 from fadenstack.provenance.device_signer import DeviceSigner, to_base64
 from fadenstack.provenance.log import ProvenanceLog
@@ -206,6 +208,15 @@ class LocalProvenanceContext(Protocol):
         ...
 
 
+def _file_state(file: str) -> tuple[int, int, int] | None:
+    """What tells one key file from the next: its change time, size and file id; None when there is none."""
+    try:
+        state = os.stat(file)
+    except OSError:
+        return None
+    return state.st_mtime_ns, state.st_size, state.st_ino
+
+
 class LocalProvenanceBackend:
     """The device's own provenance backend (see the module docstring)."""
 
@@ -215,7 +226,10 @@ class LocalProvenanceBackend:
     def __init__(self, options: LocalProvenanceOptions | None = None, context: LocalProvenanceContext | None = None) -> None:
         self.options = LocalProvenanceOptions() if options is None else options
         self._context = context
-        self._signer: DeviceSigner | None = self.options.signer
+        self._signer: DeviceSigner | None = None
+        self._signer_lock = threading.Lock()
+        self._signer_removals = 0
+        self._signer_file: tuple[int, int, int] | None = None
         self._logger: FadenstackLogger | None = self.options.logger
         self._log_lock = threading.Lock()
         self._stamping = False
@@ -227,10 +241,26 @@ class LocalProvenanceBackend:
             self._logger = logger
 
     async def signer(self) -> DeviceSigner:
-        """The device's signer (made, or read from the OS key store, on first use)."""
-        if self._signer is None:
-            self._signer = DeviceSigner.for_installation(device_store.default_key_file(), default_protector())
-        return self._signer
+        """The device's signer (made, or read from the OS key store, on first use); the app's own (`options.signer`) when it
+        passed one. A key whose file is gone or was replaced is not used any more, nor a key in memory once the own AI's data
+        was removed: after "Remove my data", here or in another app, the next record is signed with a new key, never with the
+        removed one (OWASP ASVS 5.0 V11 key management, V14.2.7). .NET: `LocalProvenanceBackend.Signer`."""
+        if self.options.signer is not None:
+            return self.options.signer
+        with self._signer_lock:
+            removals = chat_removals.count(paths.user_folder(paths.STANDALONE_USER_ID), None)
+            before = self._signer if removals == self._signer_removals else None  # a removal takes a key in memory too
+            if before is not None and not before.persisted:
+                return before
+            file = device_store.default_key_file()
+            there = _file_state(file)  # looked at before the key is read, so one replaced meanwhile is read next time
+            if before is not None and there is not None and there == self._signer_file:
+                return before
+            # The one before is not closed: a record may be being signed with it.
+            signer = DeviceSigner.for_installation(file, default_protector())
+            self._signer, self._signer_removals = signer, removals
+            self._signer_file = there if there is not None else _file_state(file)
+            return signer
 
     def _now(self) -> datetime:
         return datetime.now(UTC) if self.options.now is None else self.options.now()
