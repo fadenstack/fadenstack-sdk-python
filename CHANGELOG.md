@@ -4,6 +4,31 @@ All notable changes to the Fadenstack Python SDK (the `fadenstack-sdk` package).
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/):
 before 1.0, a minor version may break the API, and this file says where it does.
 
+## [Unreleased]
+
+### Security fixes
+
+- **Two sign-ins could share one device folder (affects 0.3.2rc1 to 0.3.3).** On Windows and macOS, ids that
+  differed only in case or a replaced character got one folder. One person could then see another's chats,
+  approvals, skills and keys. Now each exact id has its own folder. Tell the person: see New.
+- **A server could reach the own AI's folder on Windows (affects 0.3.2rc1 to 0.3.3).** With a user id such as
+  `STANDA~1`, its agent could use or delete the own AI's data and keys. Fadenstack servers give UUIDs
+  as user ids and are not affected. If you signed in to another server, replace your own-AI keys.
+- **Slow text handling on crafted input (affects `fadenstack-sdk` 0.3.2rc1 to 0.3.3).** Some text patterns took up to 28 seconds on
+  50 KB of crafted text. This hit reading marked HTML and Markdown, removing tags and trimming text. These steps now
+  run in one pass with the same results. Update.
+
+### New
+
+- A folder that two ids may have shared is set aside as `users/aside.<UTC time>.<name>`. It is not opened or deleted.
+  The person starts with a fresh folder, and `earlier_data_set_aside` is true.
+- Your app should then tell the person, and call `acknowledge_earlier_data_set_aside()` afterwards.
+
+### Fixed
+
+- Answers the SDK reads whole are now limited to 32 MiB. A larger one raises `BodyTooLargeError`, a `FadenstackError`:
+  "The server's answer was larger than the SDK accepts." MCP connections over HTTP are not covered.
+
 ## [0.3.3] - 2026-12-21
 
 0.3.3 fixes thinking levels on Ollama models without them, such as qwen3, and keeps long tool results in their

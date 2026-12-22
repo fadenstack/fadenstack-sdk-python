@@ -95,6 +95,7 @@ All the SDK's errors derive from `FadenstackError`:
 | `FadenstackPermissionError` | A `FadenstackApiError` for 403: the user may not do this, for example without a grant for the agent or when the agent is retired. |
 | `FadenstackRateLimitedError` | A `FadenstackApiError` for 429. `retry_after` (a `timedelta`) says when to try again, if the server said, and `code` which limit applied. In an agent's turn this becomes the outcome `rate_limited` instead. |
 | `FadenstackStreamError` | An answer that had started broke off, and the server said so. `code` is the server's code. |
+| `BodyTooLargeError` | An answer the SDK reads whole was over 32 MiB (`SERVER_MAX_BODY_BYTES`). A declared `Content-Length` over the limit is refused before reading. The message is "The server's answer was larger than the SDK accepts." It derives from `FadenstackError`, so code that handles that error needs no change. Streamed answers have their own limits. MCP connections over HTTP have no SDK limit. |
 | `FadenstackError` | Also raised on its own, for example when the server did not answer within `timeout` (5 minutes by default), when the agent's profile requires a module the builder does not have, or when your own transport raised something other than a network failure (its error is the `__cause__`). |
 
 When you stop a turn, the task is cancelled and `asyncio.CancelledError` is raised. `is_cancelled_error(error)` from
