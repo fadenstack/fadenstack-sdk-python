@@ -612,6 +612,7 @@ class FakeGateway:
         self.receipts: list[GenerationReceipt] = []
         """The receipts chat answers carried, in order."""
         self._provenance_down = provenance.down if provenance is not None else False
+        self._provenance_off = False
         listed = list(agents) if agents is not None else [FakeAgent(slug="test-agent")]
         self._agents: dict[str, FakeAgent] = {}
         for i, a in enumerate(listed):
@@ -673,6 +674,11 @@ class FakeGateway:
     def set_provenance_down(self, down: bool) -> None:
         """Stops or starts the provenance module's service (`provenance.down`)."""
         self._provenance_down = down
+
+    def set_provenance_off(self, off: bool) -> None:
+        """Switches marking off as an administrator does: the provenance routes answer 503 `provenance_off`, as the gateway does.
+        TypeScript: `setProvenanceOff`."""
+        self._provenance_off = off
 
     def revoke(self, device_id: str | None = None) -> None:
         """Ends every sign-in (or one device's), as revoking a grant does."""
@@ -1066,6 +1072,8 @@ class FakeGateway:
         """A provenance route's answer when the module is missing (404) or down (503), else None."""
         if self._provenance is not None and not self._provenance.enabled:
             return _json(404, {"detail": "Not Found"})
+        if self._provenance_off:
+            return _openai_error(503, "Content provenance is not switched on here.", "provenance_off", "provenance_unavailable")
         if self._provenance_down:
             return _openai_error(503, "The provenance service is not available.", "provenance_unavailable", "server_error")
         return None
@@ -1218,7 +1226,7 @@ class FakeGateway:
         if reply.refuse or reply.stream_error or (not reply.text and not reply.tool_calls):
             return None
         sent = reply.receipt
-        if self._provenance_down or (sent is not None and sent.get("unsigned")):
+        if self._provenance_down or self._provenance_off or (sent is not None and sent.get("unsigned")):
             return {"receipt": None, "status": "unsigned", "reason": "server-unavailable"}, None
         receipt_id = str(uuid.uuid4())
         watermark = (

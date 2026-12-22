@@ -21,6 +21,7 @@ from fadenstack.agents import AgentTool, ToolCallContext, ToolOutput, define_too
 from fadenstack.client import (
     ChatOutcome,
     EditKind,
+    FadenstackApiError,
     FadenstackError,
     JsonSchema,
     MarkLayer,
@@ -561,24 +562,25 @@ async def test_the_policy_refuses_with_refuse_telling_the_model_and_the_user_why
     assert r.entries(ProvenanceEntryTypes.PLACED) == []
 
 
-async def test_the_policy_places_unmarked_when_the_server_cannot_sign_and_refuses_with_refuse() -> None:
+async def test_the_policy_refuses_when_the_server_cannot_sign_a_record_whatever_on_missing_says_and_tells_the_app() -> None:
+    # 0.3.4: the signed record is required; on_missing decides only for the other layers.
     editor = Editor()
     seen: list[Placement[str]] = []
     recorded = await run([_fill_field(editor, None, seen)], "fill_field", {"text": LONG}, provenance=_WATERMARKED)
     recorded.gateway.set_provenance_down(True)
-    await recorded.session.send("Write it.")
-    assert seen[0].record_id is None
-    assert editor.html == LONG  # no id the server knows: no mark
-    assert _layers(seen[0]) == [
-        {"layer": "metadata", "method": "signed-record", "applied": False, "reason": "server-unavailable"},
-        {"layer": "watermark", "method": "model", "applied": False, "reason": "server-unavailable"},
-    ]
-    assert _missing(seen[0]) == [
-        {"layer": "metadata", "method": "signed-record", "reason": "server-unavailable"},
-        {"layer": "watermark", "method": "model", "reason": "server-unavailable"},
-    ]
-    data = recorded.entries(ProvenanceEntryTypes.PLACED)[0].data
-    assert (data["record_id"], data["signed"], data["reported"]) == (None, False, False)
+    result = await recorded.session.send("Write it.")  # the policy says "record" (the default)
+    assert seen == []
+    assert LONG not in editor.html  # nothing unmarked was written
+    assert recorded.tool_result() == (
+        "Error: Not written: this agent only places content it can mark as AI-generated, and here "
+        "the provenance service could not sign a record of it."
+    )
+    refusal = recorded.entries(ProvenanceEntryTypes.REFUSED)[0].data
+    assert refusal["tool"] == "fill_field"
+    assert refusal["missing"] == [{"layer": "metadata", "method": "signed-record", "reason": "server-unavailable"}]
+    assert any(n.outcome == "provenance_refused" and n.stage == "tool" and n.category == "provenance" for n in result.notices)
+    assert recorded.entries(ProvenanceEntryTypes.PLACED) == []
+    assert recorded.gateway.placements == []
     refused = await run(
         [_fill_field(Editor())],
         "fill_field",
@@ -620,6 +622,40 @@ async def test_the_policy_refuses_with_refuse_when_only_the_record_cannot_be_sig
     assert r.entries(ProvenanceEntryTypes.REFUSED)[0].data["missing"] == [
         {"layer": "metadata", "method": "signed-record", "reason": "server-unavailable"}
     ]
+
+
+async def test_the_policy_places_without_the_mark_when_the_signed_in_server_has_marking_switched_off() -> None:
+    editor = Editor()
+    seen: list[Placement[str]] = []
+    r = await run([_fill_field(editor, None, seen)], "fill_field", {"text": LONG}, provenance=_WATERMARKED)
+    r.gateway.set_provenance_off(True)
+    result = await r.session.send("Write it.")
+    assert editor.html == LONG  # placed as it is: no record, no mark
+    assert (seen[0].marking_off, seen[0].unsigned, seen[0].signed, seen[0].record_id) == (True, False, False, None)
+    assert {"layer": "metadata", "method": "signed-record", "applied": False} in _layers(seen[0])
+    assert any(n.outcome == "provenance_off" and n.stage == "tool" and n.category == "provenance" for n in result.notices)
+    assert not any(n.outcome == "provenance_refused" for n in result.notices)
+    assert r.entries(ProvenanceEntryTypes.REFUSED) == []
+    data = r.entries(ProvenanceEntryTypes.PLACED)[0].data
+    assert (data["record_id"], data["signed"], data["marking_off"], data["reported"]) == (None, False, True, False)
+    assert "unsigned" not in data
+    assert r.gateway.placements == []
+    # With marking switched off there is nothing the server takes a report for: none is sent.
+    assert [q for q in r.gateway.requests if q.path.endswith("/provenance/placements")] == []
+
+
+async def test_the_policy_takes_provenance_off_only_from_the_server_the_person_signed_in_to() -> None:
+    # The same answer from a host's own backend is refused.
+    class Off(MemoryBackend):
+        async def sign_record(self, request: Any) -> Any:
+            raise FadenstackApiError(503, "Content provenance is not switched on here.", code="provenance_off")
+
+    editor = Editor()
+    r = await run([_fill_field(editor)], "fill_field", {"text": LONG}, module={"backend": Off()})
+    result = await r.session.send("Write it.")
+    assert LONG not in editor.html
+    assert any(n.outcome == "provenance_refused" for n in result.notices)
+    assert not any(n.outcome == "provenance_off" for n in result.notices)
 
 
 async def test_the_policy_can_be_tightened_locally_never_loosened(caplog: pytest.LogCaptureFixture) -> None:

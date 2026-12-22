@@ -51,8 +51,10 @@ from cryptography.x509.oid import NameOID
 
 from fadenstack.agents import (
     AgentDefinition,
+    AgentResult,
     AgentTool,
     AppDescription,
+    ChatSession,
     FadenstackAgent,
     MachinePolicy,
     MemorySessionStore,
@@ -61,6 +63,7 @@ from fadenstack.agents import (
     ToolOutput,
     define_tool,
 )
+from fadenstack.agents.answer_copy import AnswerCopy, MarkedCopy
 from fadenstack.agents.approvals import ApprovalDecision, ApprovalRequest
 from fadenstack.agents.stages import StageOrder
 from fadenstack.client import (
@@ -1222,6 +1225,9 @@ class _AgentRun:
     fake: OpenAiFake
     editor: Editor
     seen: list[Placement[str]]
+    session: ChatSession | None = None
+    """Only for a run that is kept open (`dispose=False`)."""
+    result: AgentResult | None = None
 
 
 def _fill_field(editor: Editor, seen: list[Placement[str]]) -> object:
@@ -1260,6 +1266,7 @@ async def _standalone_run(
     greedy: bool = False,
     text: str = f"<p>{LONG}</p>",
     message: str = "Tell the customer.",
+    dispose: bool = True,
 ) -> _AgentRun:
     fake = OpenAiFake()
     if header is not None:
@@ -1308,6 +1315,9 @@ async def _standalone_run(
 
         builder.add_chat_stage(StageOrder.CUSTOM, wrap)
     agent = builder.build()
+    if not dispose:
+        session = await agent.start_session(ToolMode.AUTO)
+        return _AgentRun(agent, fake, editor, seen, session, await session.send(message))
     try:
         await (await agent.start_session(ToolMode.AUTO)).send(message)
     finally:
@@ -1324,6 +1334,78 @@ async def test_a_standalone_placement_is_signed_on_the_device_and_never_server_u
     assert not any(layer.reason == "server-unavailable" for layer in placed.layers)
     assert placed.record_id in run.editor.html
     assert all(r.url.path.endswith("/chat/completions") for r in run.fake.requests)
+
+
+async def test_content_the_device_cannot_sign_goes_as_it_is_with_a_notice_and_the_next_placement_tries_the_key_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 0.3.4: on the own AI a locked key store does not stop the person's work; the app is told instead.
+    real = DeviceSigner.for_installation.__func__  # type: ignore[attr-defined]
+    calls: list[object] = []
+
+    def locked_once(cls: type[DeviceSigner], file: object, protector: object) -> DeviceSigner:
+        calls.append(file)
+        if len(calls) == 1:
+            raise SecretProtectionError("the key store is locked")
+        return real(cls, file, protector)
+
+    monkeypatch.setattr(DeviceSigner, "for_installation", classmethod(locked_once))
+    run = await _standalone_run(tmp_path, local={"signer": None}, dispose=False)
+    try:
+        assert run.session is not None
+        assert run.result is not None
+        first = run.seen[0]
+        assert (first.signed, first.unsigned, first.marking_off, first.record_id) == (False, True, False, None)
+        assert "The delivery for order 4711" in run.editor.html
+        assert "data-ai-generated" not in run.editor.html
+        outcomes = [n.outcome for n in run.result.notices]
+        assert "provenance_unsigned" in outcomes
+        assert "provenance_refused" not in outcomes
+
+        # The failed key is not kept: the next placement makes or reads it again, and is signed.
+        run.fake.answers.extend(
+            [OpenAiFake.calls(("call-2", "fill_field", json.dumps({"text": f"<p>{LONG}</p>"}))), OpenAiFake.text("Done.")]
+        )
+        await run.session.send("Tell the customer again.")
+        assert (run.seen[1].signed, run.seen[1].unsigned) == (True, False)
+        assert len(calls) >= 2
+    finally:
+        await run.agent.dispose()
+
+
+async def test_a_copy_the_device_cannot_sign_is_copied_as_it_is_and_says_unsigned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def locked(cls: type[DeviceSigner], file: object, protector: object) -> DeviceSigner:
+        raise SecretProtectionError("the key store is locked")
+
+    monkeypatch.setattr(DeviceSigner, "for_installation", classmethod(locked))
+    run = await _standalone_run(tmp_path, local={"signer": None}, dispose=False)
+    try:
+        assert run.session is not None
+        html = f"<p>{LONG}</p>"
+        copied = await run.agent.mark_copy(AnswerCopy(text=LONG, html=html, chat=run.session.id))
+        assert copied == MarkedCopy(text=LONG, html=html, marked=False, unsigned=True)
+        csv = f'A,B\r\n"{LONG}",2\r\n'
+        saved = await run.agent.mark_copy(AnswerCopy(text=csv, file=True, media_type="text/csv", chat=run.session.id))
+        assert saved == MarkedCopy(text=csv, marked=False, unsigned=True)
+    finally:
+        await run.agent.dispose()
+
+
+async def test_an_apps_own_backend_that_cannot_sign_is_refused_on_the_own_ai_too(tmp_path: Path) -> None:
+    memory = MemoryBackend()
+    memory.down = True
+    run = await _standalone_run(tmp_path, backend=memory, dispose=False)
+    try:
+        assert run.result is not None
+        assert run.seen == []
+        assert "The delivery for order 4711" not in run.editor.html
+        outcomes = [n.outcome for n in run.result.notices]
+        assert "provenance_refused" in outcomes
+        assert "provenance_unsigned" not in outcomes
+    finally:
+        await run.agent.dispose()
 
 
 async def test_the_record_names_the_app_the_agent_runs_in_through_an_agent(tmp_path: Path) -> None:

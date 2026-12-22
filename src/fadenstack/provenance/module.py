@@ -259,6 +259,9 @@ class _ModuleState:
             development=options.development,
         )
         self.last_report_error: BaseException | None = None
+        self.policy_unread = False
+        """The rule could not be read, and none was kept for this server: the contract's defaults apply, with the signed record
+        required (056)."""
         self._backend: ProvenanceBackend | None = None
         self._policy: tuple[ProvenancePolicy, float] | None = None
         self._loading: asyncio.Task[ProvenancePolicy] | None = None
@@ -460,6 +463,7 @@ class _CallProvenance:
         )
         model = call.agent.profile.model
         declared = output_edit_kind(output, dict(call.arguments)) if output is not None else None
+        backend = self._state.backend(call)
         context = PlaceContext(
             tool=call.tool.name,
             call_id=call.call_id,
@@ -470,7 +474,9 @@ class _CallProvenance:
             endpoint=endpoint,
             model=model or None,
             policy=self.policy,
-            backend=self._state.backend(call),
+            policy_unread=lambda: self._state.policy_unread,
+            backend=backend,
+            own_ai=call.agent.connection == AgentConnection.STANDALONE and isinstance(backend, LocalProvenanceBackend),
             record=call.record,
             notice=call.notice,
             report_failed=self._report_failed,
@@ -560,9 +566,12 @@ class _CopyMarker:
     HTML gets its mark, the plain text stays as it is. Without HTML the copy is Markdown text with no carrier: the record is
     signed and reported, and the text is the person's. Code and what the policy exempts are recorded as exempt and copied as they
     are.
-    With the policy `refuse`, a copy that cannot get a layer it needs comes back `refused`. A saved export (`file`) goes to the
-    sink `file`, which carries `front-matter`. ASVS 5.0 V16 (security logging): the report and the transcript hold names, ids
-    and outcomes, never what was copied. .NET: `AnswerCopyMarker`."""
+    A copy whose signed record cannot be made comes back `refused`, whatever the policy says (0.3.4), except where the server
+    adds no marks (`marking_off`) or on the person's own AI (`unsigned`); with the policy `refuse`, so does one that cannot get
+    another layer it needs. A saved export (`file`) goes to the sink `file`, which carries `front-matter`; a file of another type
+    than Markdown (a table as CSV, `AnswerCopy.media_type`) carries no mark in it and goes as it is, with its signed record.
+    ASVS 5.0 V16 (security logging): the report and the transcript hold names, ids and outcomes, never what was copied. .NET:
+    `AnswerCopyMarker`."""
 
     def __init__(self, state: _ModuleState, host: AnswerCopyHost) -> None:
         self._state = state
@@ -571,16 +580,23 @@ class _CopyMarker:
     async def mark(self, copy: AnswerCopy) -> MarkedCopy:
         provenance = _CallProvenance(self._state, self._host.call(copy), True)
         html = not copy.file and copy.html is not None and copy.html != ""
+        # A file of another type than Markdown (a table as CSV) cannot carry the mark: it goes as it is, with its signed record.
+        plain_file = copy.file and copy.media_type is not None and copy.media_type != "text/markdown"
         landed = _Landed()
 
         def read_back() -> str | None:
             return landed.content
 
-        if copy.file:
+        if plain_file:
+            sink = SinkInfo(kind=_FILE, carries=[], container=False, read_back=read_back)
+        elif copy.file:
             sink = SinkInfo(kind=_FILE, carries=[Carriers.FRONT_MATTER], container=True, read_back=read_back)
         else:
             sink = SinkInfo(kind=_CLIPBOARD, carries=[Carriers.HTML_ATTRIBUTE], container=html, read_back=read_back)
-        media_type = "text/x-code" if copy.code else ("text/html" if html else "text/markdown")
+        if plain_file and copy.media_type is not None:
+            media_type = copy.media_type
+        else:
+            media_type = "text/x-code" if copy.code else ("text/html" if html else "text/markdown")
         original = (copy.html or "") if html else copy.text
 
         def insert(marked: MarkableContent) -> str:
@@ -597,9 +613,25 @@ class _CopyMarker:
         marks = not placement.exempt and placement.signed and placement.result != original
         exempt_because = placement.exempt_because.value if placement.exempt and placement.exempt_because is not None else None
         record_id = placement.record_id or None
+        marking_off = placement.marking_off
+        unsigned = placement.unsigned and not marking_off
+        if plain_file:
+            return MarkedCopy(
+                text=copy.text,
+                marked=False,
+                record_id=record_id,
+                exempt_because=exempt_because,
+                marking_off=marking_off,
+                unsigned=unsigned,
+            )
         if copy.file:
             return MarkedCopy(
-                text=placement.result if marks else copy.text, marked=marks, record_id=record_id, exempt_because=exempt_because
+                text=placement.result if marks else copy.text,
+                marked=marks,
+                record_id=record_id,
+                exempt_because=exempt_because,
+                marking_off=marking_off,
+                unsigned=unsigned,
             )
         return MarkedCopy(
             text=copy.text,
@@ -607,6 +639,8 @@ class _CopyMarker:
             marked=marks and html,
             record_id=record_id,
             exempt_because=exempt_because,
+            marking_off=marking_off,
+            unsigned=unsigned,
         )
 
 

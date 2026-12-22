@@ -336,7 +336,9 @@ class ProvenancePolicy(_Wire):
     model_config = ConfigDict(frozen=True)
 
     on_missing: OnMissing | None = None
-    """What a placement does when a layer the content needs is not possible: record it (default), or refuse."""
+    """What a placement does when a layer the content needs is not possible (the watermark, a carrier for the mark, the label):
+    record it (default), or refuse. The signed record is not one of them: content it cannot be made for is refused either way
+    (0.3.4)."""
     short_text_tokens: int | None = None
     """Text shorter than this (in tokens) needs no watermark; its other layers are still needed. (TypeScript's comment says
     "is exempt", but its pipeline, as this one, only drops the watermark for it.)"""
