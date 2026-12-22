@@ -27,6 +27,7 @@ from fadenstack.client.provenance.contract import ModelInfo, ReceiptKind, Waterm
 from fadenstack.client.provenance.receipts import SignedReceiptNote
 from fadenstack.provenance.backend import MemoryBackend
 from fadenstack.provenance.content import JS_SPACE, escape_html, settle
+from fadenstack.provenance.linear_scan import attributes_and_comments
 from fadenstack.provenance.personal_data import find_personal_data
 from fadenstack.provenance.pipeline import PipelineSettings, PlaceContext, place_content
 from fadenstack.provenance.reader import FoundMark, ProvenanceReader
@@ -339,11 +340,8 @@ def _added_texts(original: str | bytes, written: WrittenMarks) -> list[tuple[str
     return texts
 
 
-_ATTRIBUTES_AND_COMMENTS: Final = re.compile(rf"=[{JS_SPACE}]*(\"[^\"]*\"|'[^']*')|<!--(.*?)-->", re.DOTALL)
-
-
 def _attributes_and_comments(html: str) -> str:
-    return " ".join(m.group(1) or m.group(2) or "" for m in _ATTRIBUTES_AND_COMMENTS.finditer(html))
+    return " ".join(attributes_and_comments(html))
 
 
 def _media_type_of(content: str | bytes, fallback: str) -> str:

@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from typing import Final, TypeVar
 
 from fadenstack.client import LengthClass, ProvenancePolicy, normalize_text
+from fadenstack.provenance.linear_scan import replace_tags
 from fadenstack.provenance.policy import resolved_policy
 
 __all__ = [
@@ -136,7 +137,6 @@ def tokens_of(text: str, tokenizer: Callable[[str], int] | None = None) -> int:
 
 
 _SENTENCE_MARKS: Final = re.compile("[.!?;\u3002\uff01\uff1f]")
-_TAG: Final = re.compile("<[^>]*>")
 
 
 def is_label(text: str, media_type: str = "text/plain") -> bool:
@@ -146,7 +146,7 @@ def is_label(text: str, media_type: str = "text/plain") -> bool:
     three words and 40 characters -- at most 8 characters for text with CJK characters. "Approved", "Q3 revenue",
     `<b>Approved</b>`. Anything that reads as a sentence is marked."""
     kind = bare_type(media_type)
-    normal = normalize_text(_TAG.sub(" ", text) if kind in ("text/html", "application/xhtml+xml") else text)
+    normal = normalize_text(replace_tags(text, " ") if kind in ("text/html", "application/xhtml+xml") else text)
     if len(normal) == 0:
         return True
     if _SENTENCE_MARKS.search(normal):

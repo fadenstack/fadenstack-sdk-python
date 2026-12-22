@@ -31,6 +31,7 @@ from typing import Final, Literal, Protocol, cast
 
 from fadenstack.client import normalize_text, text_sha256
 from fadenstack.provenance.content import bare_type
+from fadenstack.provenance.linear_scan import is_delimiter_row, strip_heading_close
 
 __all__ = [
     "DROPPED",
@@ -336,11 +337,9 @@ _FENCE: Final = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)\Z", re.DOTALL)
 _DEFINITION: Final = re.compile(
     r" {0,3}\[([^\]^][^\]]*)\]:[ \t]*[^ \t]+(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*"
 )  # fullmatch
-_DELIMITER_ROW: Final = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")  # fullmatch
 _THEMATIC_BREAK: Final = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")  # fullmatch
 _SETEXT_UNDERLINE: Final = re.compile(r" {0,3}=+[ \t]*")  # fullmatch
 _HEADING: Final = re.compile(r" {0,3}#{1,6}(?:[ \t]+|\Z)")
-_HEADING_CLOSE: Final = re.compile(r"(?:^|[ \t]+)#+[ \t]*\Z")
 _BULLET: Final = re.compile(r"[ \t]*[-*+](?:[ \t]+|\Z)")
 _ORDERED: Final = re.compile(r"[ \t]*([0-9]{1,9})[.)](?:[ \t]+|\Z)")
 _TASK: Final = re.compile(r"\[[ xX]\](?:[ \t]+|\Z)")
@@ -426,7 +425,7 @@ def markdown_text(markdown: str) -> str:  # noqa: PLR0915
     for k in range(1, len(lines)):
         if kinds[k] != "text" or kinds[k - 1] != "text":
             continue
-        if not _DELIMITER_ROW.fullmatch(bodies[k]) or "|" not in bodies[k] or not _has_pipe(bodies[k - 1]):
+        if not is_delimiter_row(bodies[k]) or "|" not in bodies[k] or not _has_pipe(bodies[k - 1]):
             continue
         kinds[k - 1] = "row"
         kinds[k] = "drop"
@@ -464,7 +463,7 @@ def markdown_text(markdown: str) -> str:  # noqa: PLR0915
         now: _LineState = "list" if previous == "list" and _INDENTED.match(body) else "paragraph"
         heading = _HEADING.match(body)
         if heading is not None:
-            body = _HEADING_CLOSE.sub("", body[heading.end() :], count=1)
+            body = strip_heading_close(body[heading.end() :])
             now = "other"
         else:
             bullet = _BULLET.match(body)
@@ -506,7 +505,7 @@ def _has_pipe(line: str) -> bool:
 def _table_cells(row: str) -> list[str]:
     """A table row's cells, as GFM splits them: the outer pipes go, every other `|` that is not escaped separates two cells
     (inside code too), and `\\|` is a `|` in its cell."""
-    s = re.sub(r"^[ \t]+|[ \t]+\Z", "", row)
+    s = row.strip(" \t")
     if s.startswith("|"):
         s = s[1:]
     if s.endswith("|") and not s.endswith("\\|"):
