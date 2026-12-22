@@ -1657,7 +1657,9 @@ class FadenstackAgent:
             return
         with contextlib.suppress(Exception):
             # The server too (where its sign-in is kept), so another identity's "Remove my data" can name this one and forget that
-            # sign-in (0.3.1); none for the own AI.
+            # sign-in (0.3.1); none for the own AI. And its gateway address, which keys the person's folder: another app that does
+            # not know this app's API address still knows the record is its server's.
+            client = self.server_client
             await protected(
                 self._app_records.record(
                     self.app_name,
@@ -1665,6 +1667,7 @@ class FadenstackAgent:
                     self.clock(),
                     self._recorded_display_names(agent_name),
                     clean_server_url(self._sign_in_server()),
+                    gateway=clean_server_url(str(client.options.server_url)) if client is not None else None,
                 )
             )
 

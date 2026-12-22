@@ -263,6 +263,10 @@ class AppRecord:
     """The server the person's identity uses (the address the agent's client connects to, 0.3.1 and later; None for the person's
     own AI and for a record from before): how another identity's "Remove my data" names this one. Only an http or https address
     is kept."""
+    gateway: str | None = None
+    """The gateway address of that server (the client's `server_url`, 0.3.4 and later), which keys the person's folder. Another
+    app that does not know this app's API address still knows the record is its server's. An older SDK ignores it. .NET:
+    `Gateway`."""
     person_folders: tuple[str, ...] | None = None
     """The folders the app keeps for itself in the person's folder (`UsePersonFolders`, 0.3.1-rc.4 and later; the latest
     start's), so a removal from another identity or another app knows them. .NET: `PersonFolders`."""
@@ -282,6 +286,8 @@ def _record_json(record: AppRecord) -> str:
         members["displayNames"] = dict(record.display_names)
     if record.server is not None:
         members["server"] = record.server
+    if record.gateway is not None:
+        members["gateway"] = record.gateway
     if record.person_folders is not None:
         members["personFolders"] = list(record.person_folders)
     if record.exported_folders is not None:
@@ -318,6 +324,7 @@ def _record_of(text: bytes, key: str) -> AppRecord | None:
         last_seen=parse_instant(last) if isinstance(last, str) else None,
         display_names=clean_display_names(row.get("displayNames")),
         server=clean_server_url(row.get("server")),
+        gateway=clean_server_url(row.get("gateway")),
         person_folders=_strings_or_none(folders),
         exported_folders=_strings_or_none(exported),
     )
@@ -367,6 +374,7 @@ def _merged(
     *,
     display_names: AppDisplayNames | None,
     server: str | None,
+    gateway: str | None = None,
 ) -> AppRecord:
     agents = list(old.agents) if old is not None else []
     if agent not in agents:
@@ -381,6 +389,7 @@ def _merged(
         last_seen=now,
         display_names=names,
         server=address,
+        gateway=clean_server_url(gateway) or (old.gateway if old is not None else None),
         person_folders=old.person_folders if old is not None else None,
         exported_folders=old.exported_folders if old is not None else None,
     )
@@ -396,13 +405,15 @@ def try_record(
     server: str | None = None,
     person_folders: Sequence[str] | None = None,
     exported_folders: Sequence[str] | None = None,
+    gateway: str | None = None,
 ) -> None:
     """Records that `app` ran `agent` for the person. Never fails the start: a record that cannot be written leaves the app to be
-    inferred from its data, which keeps the shared data (the safe side). `server` is the address the app's client connects to
-    (only an http or https address is kept; None keeps what an earlier start recorded). .NET: `MyDataApps.TryRecord`."""
+    inferred from its data, which keeps the shared data (the safe side). `server` is the address the app's client connects to,
+    and `gateway` the server's gateway address (only an http or https address is kept; None keeps what an earlier start
+    recorded). .NET: `MyDataApps.TryRecord`."""
     try:
         path = path_of(person_folder, app)
-        merged = _merged(_read_record(path, app), app, agent, now, display_names=display_names, server=server)
+        merged = _merged(_read_record(path, app), app, agent, now, display_names=display_names, server=server, gateway=gateway)
         folders = person_folders_of.valid(person_folders)  # the latest start says which folders the app keeps now
         lowered = {name.lower() for name in folders}
         exported = [name for name in person_folders_of.valid(exported_folders) if name.lower() in lowered]
@@ -413,6 +424,7 @@ def try_record(
             last_seen=merged.last_seen,
             display_names=merged.display_names,
             server=merged.server,
+            gateway=merged.gateway,
             person_folders=tuple(folders) if folders else None,
             exported_folders=tuple(exported) if exported else None,
         )
@@ -432,6 +444,8 @@ class AppRecords(Protocol):
         now: datetime,
         display_names: AppDisplayNames | None = None,
         server: str | None = None,
+        *,
+        gateway: str | None = None,
     ) -> None:
         """Records that `app` ran `agent` for the person (a new record, or the agent added and the time moved)."""
         ...
@@ -456,8 +470,12 @@ class MemoryAppRecords:
         now: datetime,
         display_names: AppDisplayNames | None = None,
         server: str | None = None,
+        *,
+        gateway: str | None = None,
     ) -> None:
-        self._records[app] = _merged(self._records.get(app), app, agent, now, display_names=display_names, server=server)
+        self._records[app] = _merged(
+            self._records.get(app), app, agent, now, display_names=display_names, server=server, gateway=gateway
+        )
 
     async def list(self) -> list[AppRecord]:
         return list(self._records.values())
@@ -481,8 +499,10 @@ class FileAppRecords:
         now: datetime,
         display_names: AppDisplayNames | None = None,
         server: str | None = None,
+        *,
+        gateway: str | None = None,
     ) -> None:
-        try_record(self._folder, app, agent, now, display_names=display_names, server=server)
+        try_record(self._folder, app, agent, now, display_names=display_names, server=server, gateway=gateway)
 
     async def list(self) -> list[AppRecord]:
         return list(_records(self._folder).values())

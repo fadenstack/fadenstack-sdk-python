@@ -335,6 +335,36 @@ def test_records_of_other_servers_only_stay_theirs_with_the_api_address_noted() 
     assert other_server_flag(mine)
 
 
+@pytest.mark.parametrize(
+    ("server", "gateway", "expected"),
+    [
+        (
+            "https://api.a.example/backend",
+            "https://a.example/",
+            "keep",
+        ),  # an API address this process does not know, this gateway
+        (None, "https://a.example", "keep"),
+        ("not an address", "https://a.example/", "keep"),
+        ("https://a.example/", "https://a.example/ ", "keep"),
+        ("https://api.a.example/backend", "https://b.example/", "theirs"),
+        ("https://api.a.example/backend", None, "theirs"),  # before 0.3.4: the API address only
+        (None, "ftp://a.example/", "aside"),  # names no server at all
+    ],
+)
+def test_a_record_of_this_gateway_counts_as_this_servers_whatever_api_address_it_names(
+    server: str | None, gateway: str | None, expected: str
+) -> None:
+    folder = earlier("user-1")
+    record: dict[str, object] = {"app": "office", "agents": ["docs"]}
+    if server is not None:
+        record["server"] = server
+    if gateway is not None:
+        record["gateway"] = gateway
+    Path(folder, "apps", "office.json").write_text(json.dumps(record), encoding="utf-8")
+
+    assert person_folders.classify_earlier(users(), "user-1", server_key(A), "") == expected
+
+
 def test_a_folder_keyed_by_the_api_address_is_not_another_servers() -> None:
     servers.note_api_address(A, API)
     os.makedirs(users(f"s.{server_key(API)}.user-1", "sessions"))

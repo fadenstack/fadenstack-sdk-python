@@ -13,7 +13,7 @@ import os
 import re
 import threading
 from datetime import UTC, datetime
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from fadenstack.client.storage import servers
 from fadenstack.client.storage.servers import SERVER_KEY_LENGTH, server_key_or_none
@@ -185,14 +185,15 @@ Earlier = Literal["keep", "theirs", "aside", "marked", "none"]
 """What a server person's earlier folder is to them (`classify_earlier`)."""
 
 
-def record_keys(folder: str) -> list[str | None] | None:
-    """The server key of each app record in a folder (`apps/<app>.json`): None for a record that names no server, is damaged,
-    is a link, or is too large. None for all of them when there are too many to read. Only the records are read, never other
-    data."""
+def record_keys(folder: str) -> list[frozenset[str] | None] | None:
+    """The server keys of each app record in a folder (`apps/<app>.json`): those of its `server` (the address the app connects
+    to, its API address when one is set) and its `gateway` (0.3.4 and later). None for a record that names no server, is
+    damaged, is a link, or is too large. None for all of them when there are too many to read. Only the records are read, never
+    other data. .NET: `PersonFolderPreparer.ServerKeysOf`."""
     apps = os.path.join(folder, APPS_FOLDER)
     if not os.path.isdir(apps) or _is_link(apps):
         return []
-    keys: list[str | None] = []
+    keys: list[frozenset[str] | None] = []
     with os.scandir(apps) as entries:
         for entry in entries:
             if not entry.name.lower().endswith(".json"):
@@ -203,7 +204,7 @@ def record_keys(folder: str) -> list[str | None] | None:
     return keys
 
 
-def _record_key(entry: os.DirEntry[str]) -> str | None:
+def _record_key(entry: os.DirEntry[str]) -> frozenset[str] | None:
     try:
         status = entry.stat(follow_symlinks=False)
         if (
@@ -216,16 +217,20 @@ def _record_key(entry: os.DirEntry[str]) -> str | None:
             parsed: object = json.loads(stream.read(_MAX_RECORD_BYTES + 1))
     except (OSError, ValueError):
         return None
-    return server_key_or_none(parsed.get("server")) if isinstance(parsed, dict) else None  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+    if not isinstance(parsed, dict):
+        return None
+    record = cast("dict[str, object]", parsed)
+    found = frozenset(k for k in (server_key_or_none(record.get(name)) for name in ("server", "gateway")) if k is not None)
+    return found or None
 
 
 def classify_earlier(users: str, earlier: str, key: str, owner: str) -> Earlier:
     """What the earlier folder `users/<earlier>` of a person of the server with `key` is to them; `owner` is the SHA-256 of the
-    id the folder is named for. A record is this server's when it names the server's address or an API address noted for it
-    (`servers.keys_of_this_server`). `keep`: its records are all this server's, there is at least one, and an owner record, if
-    there is one, names that id. `theirs`: its records all name other servers. `aside`: it has no record, a record without a
-    server, records of this server and another, or an owner record of another id. `marked`: an earlier start marked it as a
-    folder two ids may share. `none`: there is none, it is empty, or it is a link."""
+    id the folder is named for. A record is this server's when its `server` or its `gateway` names the server's address, or an
+    API address noted for it (`servers.keys_of_this_server`). `keep`: its records are all this server's, there is at least one,
+    and an owner record, if there is one, names that id. `theirs`: its records all name other servers. `aside`: it has no
+    record, a record without a server, records of this server and another, or an owner record of another id. `marked`: an
+    earlier start marked it as a folder two ids may share. `none`: there is none, it is empty, or it is a link."""
     folder = os.path.join(users, earlier)
     # No earlier name starts with `s.` (a plain id has no dot); checked anyway, so a server's new folder is never another's.
     if earlier.lower().startswith("s.") or not _is_listed_exactly(users, earlier) or _is_link(folder) or not os.listdir(folder):
@@ -236,9 +241,10 @@ def classify_earlier(users: str, earlier: str, key: str, owner: str) -> Earlier:
         return "aside"
     keys = record_keys(folder)
     ours = servers.keys_of_this_server(key)
-    if keys and all(k in ours for k in keys):
+    # A record is this server's when its server or its gateway names it.
+    if keys and all(k is not None and k & ours for k in keys):
         return "keep"
-    if keys and all(k is not None and k not in ours for k in keys):
+    if keys and all(k is not None and not k & ours for k in keys):
         return "theirs"
     return "aside"
 

@@ -102,6 +102,7 @@ def as_an_earlier_sdk_left_it(server: str | None, *others: str) -> None:
             record.unlink()
             continue
         data = json.loads(record.read_text(encoding="utf-8"))
+        data.pop("gateway", None)  # an SDK before 0.3.4 wrote none
         if server is None:
             data.pop("server", None)
         else:
@@ -261,6 +262,32 @@ async def test_the_key_comes_from_the_server_address_whatever_api_address_an_app
     assert with_api.profile.principal is not None
     assert with_api.profile.principal.user_id == plain.profile.principal.user_id == kept_id("user-1", A)
     await with_api.dispose()
+
+
+async def test_once_an_app_with_an_api_address_recorded_the_gateway_an_app_without_one_keeps_the_folder_too() -> None:
+    # IT set an API address for one app and none for another on the same server. The first app's earlier record names only the
+    # API address; its first 0.3.4 start adds the gateway, and the second app then knows the record is its server's.
+    first = await agent_of(A)
+    await chat(first)
+    await first.dispose()
+    as_an_earlier_sdk_left_it(API + "/", A)
+
+    with_api = await agent_of(A, api=API)
+    assert with_api.profile.principal is not None
+    assert paths.user_folder(with_api.profile.principal.user_id) == users("user-1")
+    await with_api.dispose()
+    records = [json.loads(p.read_text(encoding="utf-8")) for p in Path(users("user-1"), "apps").glob("*.json")]  # noqa: ASYNC240
+    assert {"server": API + "/", "gateway": A + "/"} in [{k: r.get(k) for k in ("server", "gateway")} for r in records]
+    person_folders.reset_for_tests()  # the second app is another process: it does not know the API address
+
+    without = await agent_of(A)
+
+    assert without.profile.principal is not None
+    assert paths.user_folder(without.profile.principal.user_id) == users("user-1")
+    assert [n for n in os.listdir(users()) if n.startswith("aside.")] == []
+    assert not without.earlier_data_set_aside
+    assert len(await without.list_sessions()) == 1
+    await without.dispose()
 
 
 async def test_an_earlier_folder_whose_records_name_the_api_address_and_the_server_address_stays_in_place() -> None:

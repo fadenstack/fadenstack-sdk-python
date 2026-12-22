@@ -241,7 +241,7 @@ async def test_the_record_names_the_app_and_its_agents_and_holds_no_content() ->
 
     assert record["app"] == APP_A
     assert record["agents"] == [AGENT_A]
-    assert sorted(record) == ["agents", "app", "firstSeen", "lastSeen", "server"]  # the server: an address only
+    assert sorted(record) == ["agents", "app", "firstSeen", "gateway", "lastSeen", "server"]  # the server: addresses only
 
 
 async def test_an_app_that_is_not_described_is_named_by_its_agent() -> None:
