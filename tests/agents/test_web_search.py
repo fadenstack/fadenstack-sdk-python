@@ -528,6 +528,8 @@ async def test_a_key_that_was_removed_after_the_tool_was_made_is_said_to_be_miss
         ("http://LOCALHOST:8080/", True),
         ("http://127.0.0.1.example.com/", False),  # another computer, though it starts with 127. (.NET's `IsLoopback`)
         ("http://127.evil.example/", False),
+        ("http://127.0.0.1.evil.example/", False),  # a name that starts with a loopback address is a name, not the address
+        ("http://localhost/", True),
         ("http://192.168.1.5:8080/", False),
         ("http://searx.example.org/", False),
         ("https://me:pw@searx.example.org/", False),
