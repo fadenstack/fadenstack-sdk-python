@@ -254,6 +254,8 @@ class ExportPerson:
 
 NOT_INCLUDED: Final = (
     "Sign-in tokens and other secrets: they give access to your account and are never exported.",
+    "Earlier data that was set aside unopened, and data for another address of your server, if this device has any. It may "
+    'belong to another sign-in, so it is not exported. "Remove my data" can remove it.',
     "The keys that protect your data on this device (the encryption key of your chats and the device's signing key for "
     "provenance "
     "records), and the values of your MCP servers' headers, which can hold tokens.",
@@ -1091,6 +1093,11 @@ def _readme(counts: ExportCounts, files: _PersonsFiles, scope: ExportScope | Non
         lines.append("")
     lines.append("Not included")
     lines.append("- Sign-in tokens and other secrets: they give access to your account and are never exported.")
+    lines.append(
+        "- Earlier data that was set aside unopened, and data for another address of your server, if this device has any. "
+        "It may belong"
+    )
+    lines.append('  to another sign-in, so it is not exported. "Remove my data" can remove it.')
     lines.extend(_readme_stayed(scope))
     if files.key_left:
         lines.append("- The key this device signs your provenance records with: a secret, kept on the device.")

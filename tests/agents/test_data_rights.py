@@ -30,6 +30,7 @@ import pytest
 from fadenstack.agents import data_rights
 from fadenstack.agents.audit import AuditDecisions, AuditOutcomes, AuditRecord, FileAuditLog, arguments_sha256
 from fadenstack.agents.data_rights import (
+    NOT_INCLUDED,
     DataDeletion,
     ExportPerson,
     build_export,
@@ -188,6 +189,13 @@ async def test_the_export_holds_every_session_and_approval_of_the_user_decrypted
     assert "stamp" in files["approvals/docs-assistant.json"]
     assert "1 entry" in files["README.txt"]
     assert "never exported" in files["README.txt"]
+    # Compliance's blind review (22 Dec): "Remove my data" can remove what was set aside; the export leaves it out, and says why.
+    assert (
+        "- Earlier data that was set aside unopened, and data for another address of your server, if this device has any."
+        in files["README.txt"]
+    )
+    assert '  to another sign-in, so it is not exported. "Remove my data" can remove it.' in files["README.txt"]
+    assert any("may belong to another sign-in, so it is not exported" in line for line in NOT_INCLUDED)
     assert not any("somebody else's secret" in text or SECRET in text for text in files.values())
     assert (counts.agents, counts.sessions, counts.approvals, counts.unreadable, counts.audit_entries) == (2, 2, 2, 0, 1)
     assert counts.audit_intact
