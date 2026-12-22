@@ -36,6 +36,7 @@ _HIDDEN_RANGES: Final[tuple[tuple[int, int], ...]] = (
     (0x202A, 0x202E),
     (0x2060, 0x2064),
     (0x2066, 0x2069),
+    (0xD800, 0xDFFF),
     (0xFE00, 0xFE0F),
     (0xFEFF, 0xFEFF),
     (0xFFF9, 0xFFFB),
@@ -46,8 +47,11 @@ _HIDDEN_RANGES: Final[tuple[tuple[int, int], ...]] = (
 operators (U+2060-2064), the byte order mark (U+FEFF), the direction marks and controls (U+061C, U+200E, U+200F, U+202A-202E,
 U+2066-2069), the soft hyphen (U+00AD), the Mongolian vowel separator (U+180E), the combining grapheme joiner (U+034F), the
 interlinear annotation characters (U+FFF9-FFFB), the variation selectors (U+FE00-FE0F, U+E0100-E01EF) and the tag block
-(U+E0000-E007F). The zero-width non-joiner and joiner (U+200C, U+200D) are not in it: Persian, Indic scripts and emoji need them.
-In order, so `is_hidden` can stop early. TypeScript: `HIDDEN_RANGES` (`isHiddenCodePoint`). .NET: `UntrustedContent.IsHidden`."""
+(U+E0000-E007F). And a surrogate half (U+D800-DFFF): a `str` holds one only without its pair. Two halves around a hidden
+character would join into a tag character once that one went and the text was written as JSON (`json.dumps` writes both as
+escapes, and the reader joins them), so they go in the same pass. The zero-width non-joiner and joiner (U+200C, U+200D) are not in
+it: Persian, Indic scripts and emoji need them. In order, so `is_hidden` can stop early. TypeScript: `HIDDEN_RANGES`
+(`isHiddenCodePoint`). .NET: `UntrustedContent.IsHidden`."""
 
 _HIDDEN: Final = re.compile("[" + "".join(f"{re.escape(chr(a))}-{re.escape(chr(b))}" for a, b in _HIDDEN_RANGES) + "]")
 _CONTROL = re.compile(r"[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]")

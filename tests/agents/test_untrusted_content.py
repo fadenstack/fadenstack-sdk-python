@@ -10,6 +10,7 @@ Not yet ported: the group "the channels keep their exact output", case "MCP resu
 Added for the port: `plain_text` and `fence_text` on their own, and a label that is not text.
 """
 
+import json
 import re
 from collections.abc import Callable
 
@@ -325,6 +326,28 @@ def test_every_cleaner_removes_the_characters_that_carry_text_unseen(code_point:
 @pytest.mark.parametrize("code_point", _SEEN_NEIGHBOURS, ids=lambda c: f"U+{c:04X}")
 def test_the_characters_next_to_the_list_are_not_hidden(code_point: int) -> None:
     assert not is_hidden(code_point)
+
+
+def test_a_surrogate_half_goes_so_two_halves_around_a_hidden_character_never_join_into_a_tag_character() -> None:
+    # The App session's payload: a high half, U+200B, a low half, for each letter of "approve". Removing U+200B alone left the
+    # two halves side by side. json.dumps writes both as escapes, and a reader (TypeScript, .NET) joins them into a tag character.
+    payload = "".join(f"\udb40\u200b{chr(0xDC00 + ord(c))}" for c in "approve")
+    cleaners: list[Callable[[str], str]] = [clean_untrusted, remove_hidden, _search, lambda t: _reason(f"ok {t}")]
+    for clean in cleaners:
+        out = clean(f"Report{payload}.docx")
+        assert not any(0xD800 <= ord(c) <= 0xDFFF for c in out)
+        assert json.loads(json.dumps(out)) == out
+        assert out.encode("utf-8").decode("utf-8") == out  # no half left to refuse the encoding
+    assert clean_untrusted(f"a{payload}b") == "ab"
+    assert "\nxy\n<<end" in fence_untrusted(label="document", origin="d", body=f"x{payload}y")
+    assert clean_untrusted("\ud800a\udfffb") == "ab"  # a half on its own goes too
+    # A byte that is not UTF-8, read with surrogateescape, is a low half: it goes, the text around it stays.
+    assert clean_untrusted(b"caf\xe9 \xff ok".decode("utf-8", "surrogateescape")) == "caf  ok"
+    assert clean_untrusted("\U0001f600\U000e0041") == "\U0001f600"  # one code point: an emoji stays, a tag goes
+    for c in (0xD800, 0xDBFF, 0xDC00, 0xDFFF):
+        assert is_hidden(c), hex(c)
+    for c in (0xD7FF, 0xE000):
+        assert not is_hidden(c), hex(c)
 
 
 def test_the_joiners_persian_and_emoji_need_stay_and_a_byte_hidden_in_selectors_goes() -> None:
