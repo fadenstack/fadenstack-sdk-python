@@ -41,7 +41,9 @@ __all__ = [
     "append_placement",
     "default_folder",
     "default_key_file",
+    "folder_of",
     "keep_record",
+    "key_file_of",
     "read_placements",
     "read_records",
     "try_file_name",
@@ -54,12 +56,23 @@ PLACEMENTS_FILE_NAME: Final = "placements.jsonl"
 
 def default_key_file() -> str:
     """The device key's file: `users/standalone/keys/provenance-signing.key` under the data root."""
-    return os.path.join(paths.user(paths.STANDALONE_USER_ID, "keys"), KEY_FILE_NAME)
+    return key_file_of(paths.STANDALONE_USER_ID)
 
 
 def default_folder() -> str:
     """The folder of the records and the placement log: `users/standalone/provenance` under the data root."""
-    return paths.user(paths.STANDALONE_USER_ID, "provenance")
+    return folder_of(paths.STANDALONE_USER_ID)
+
+
+def key_file_of(user_id: str) -> str:
+    """A person's device key file: `users/<user>/keys/provenance-signing.key` under the data root. .NET:
+    `LocalProvenanceBackend.SignerFile`."""
+    return os.path.join(paths.user(user_id, "keys"), KEY_FILE_NAME)
+
+
+def folder_of(user_id: str) -> str:
+    """A person's folder of the records and the placement log: `users/<user>/provenance` under the data root."""
+    return paths.user(user_id, "provenance")
 
 
 def try_file_name(record_id: str | None) -> str | None:

@@ -8,7 +8,9 @@ Python adaptations: `ProvenanceOptions` is the keyword-only parameters of `prove
 `local_backend`; the tool service's key is `PROVENANCE` and its Protocol is `Provenance` (TypeScript has one name for both),
 and `provenance_of` is `provenanceOf`. PARITY: TypeScript's one-time `console.warn` for a local policy option that would loosen
 the server's is a warning of the `fadenstack.provenance` logger (a Python warning would fail a test run that turns warnings into
-errors). The local backend's context has no principal (the device's key and records are the standalone user's, as in .NET).
+errors). The local backend's context has no principal: the device's key and records are the standalone user's for the person's
+own AI, and for an agent of a server that an app passes the device backend for, those of the person the server signed in
+(`LocalProvenanceBackend.for_person`), as in .NET.
 `Provenance.policy()` returns the policy with every field set, as a `ProvenancePolicy`. A call that has no `signal` is stopped
 by cancelling its task; a policy read or a copy that fails is as TypeScript's.
 """
@@ -48,6 +50,8 @@ from fadenstack.client import (
     PlacementReport,
     ProvenancePolicy,
     ReceiptNote,
+    RecordRequest,
+    SignedRecord,
 )
 from fadenstack.client.chat import EndpointMarkingUpdate, ReceiptUpdate, ToolCallsUpdate
 from fadenstack.client.provenance.contract import SystemInfo
@@ -174,7 +178,9 @@ def provenance_module(
     (`VisibleLabelMarker`) is always used; without one, the built-in label is used while the policy asks for a label.
     `classifier`: decides the edit kind for your domain (`similarity_classifier()`). `enrichers`: add your own non-personal facts
     to the records. `observers`: see every placement. `backend`: where policies, signatures and reports go; by default the
-    agent's server, or the device for an agent without one (a standalone agent: `LocalProvenanceBackend`). `local_backend`: how
+    agent's server, or the device for an agent without one (a standalone agent: `LocalProvenanceBackend`); a
+    `LocalProvenanceBackend` given here for an agent of a server keeps that agent's records and key in the folder of the person
+    the server signed in (`for_person`), and signs nothing while the server names no person. `local_backend`: how
     the device's own backend works for an agent without a server: the time-stamp authority, or none; the log's size. The
     machine policy may switch time-stamping off. .NET: `UseLocalBackend`. `policy`: local policy: it can only tighten the
     server's (refuse, a lower threshold, fewer exempt kinds, a label). `kept_policies`: where the last marking rule each server
@@ -290,9 +296,9 @@ class _ModuleState:
             await clear()
 
     def _drop_person(self) -> None:
-        """What belongs to the person signed in: the rule in use, the backend the module made, the kept rules' store."""
-        if self.options.backend is None:
-            self._backend = None
+        """What belongs to the person signed in: the rule in use, the backend the module made or took for them, the kept rules'
+        store."""
+        self._backend = None
         self._policy = None
         self.policy_unread = False
         if self._kept is not None:
@@ -325,8 +331,16 @@ class _ModuleState:
     def backend(self, call: ToolServiceCall) -> ProvenanceBackend:
         self._settle_person(call)
         if self._backend is None:
-            if self.options.backend is not None:
-                self._backend = self.options.backend
+            given = self.options.backend
+            if isinstance(given, LocalProvenanceBackend) and call.agent.connection != AgentConnection.STANDALONE:
+                # The device backend for an agent of a server: its records and key go to the folder of the person the server
+                # signed in, never into the standalone person's. ASVS 5.0 V8.2.2 (data per user).
+                principal = call.agent.profile.principal
+                if principal is None or not principal.user_id:
+                    return _NoPerson(given)  # not kept: the server may name the person later
+                self._backend = given.for_person(principal.user_id)
+            elif given is not None:
+                self._backend = given
             elif call.agent.connection == AgentConnection.STANDALONE:
                 self._backend = self._local(call)
             else:
@@ -414,6 +428,27 @@ def _close(policies: KeptPolicies) -> None:
     close = getattr(policies, "close", None)
     if close is not None:
         close()
+
+
+class _NoPerson:
+    """The device backend for an agent of a server that names no person yet (not started, or an older server): the device's
+    rule, and no record and no log, since no person's folder can take them; the policy then decides as for any missing record.
+    .NET: `LocalProvenanceBackend.For` (`InvalidOperationException`)."""
+
+    def __init__(self, device: LocalProvenanceBackend) -> None:
+        self._device = device
+
+    async def policy(self) -> ProvenancePolicy:
+        return await self._device.policy()
+
+    async def sign_record(self, request: RecordRequest) -> SignedRecord:
+        raise RuntimeError(_NO_PERSON)
+
+    async def report_placement(self, report: PlacementReport) -> None:
+        raise RuntimeError(_NO_PERSON)
+
+
+_NO_PERSON: Final = "The agent's server has named no person yet, so its provenance records have no folder to go to."
 
 
 class _LocalContext:
