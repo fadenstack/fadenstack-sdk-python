@@ -390,6 +390,23 @@ def user_segment(user_id: str) -> str:
     return _segment(user_id)
 
 
+def other_address_left(user_id: str) -> bool:
+    """Whether data of the server person `user_id` (`server_user_id`) for another address of a server is still on this device
+    (`person_folders.other_address_left`); False for any other id. .NET: `PersonFolderPreparer.OtherAddressLeft`."""
+    server = _split_server_user_id(user_id)
+    if server is None:
+        return False
+    key, raw = server
+    governed = governed_user_id(raw)
+    return person_folders.other_address_left(
+        os.path.join(data_root(), "users"),
+        key=key,
+        new=_server_segment(key, raw),
+        earlier=_segment(governed),
+        owner=person_folders.sha256_hex(governed),
+    )
+
+
 def _server_segment(key: str, raw: str) -> str:
     """The folder name of a server's person: `s.<key>.` and the plain or hashed name of the server's user id."""
     return f"{SERVER_USER_PREFIX}{key}.{_hashed_or_plain(raw)}"
