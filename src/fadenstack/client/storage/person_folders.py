@@ -31,7 +31,7 @@ NOTICE_PARTS: Final = ("notices", "earlier-data-set-aside")
 _SERVER_FOLDER: Final = re.compile(rf"s\.([0-9a-f]{{{SERVER_KEY_LENGTH}}})\.(.+)", re.DOTALL)
 """A server person's folder name: `s.<key>.<name>`."""
 
-OTHER_SERVER_NOTICE_PARTS: Final = ("notices", "earlier-data-other-server")
+OTHER_ADDRESS_NOTICE_PARTS: Final = ("notices", "earlier-data-other-address")
 """The empty file in a server person's new folder that says earlier data of the same user id is kept for another server address
 (the app shows a notice once and removes it). It names nothing of that data."""
 
@@ -75,9 +75,9 @@ def reset_for_tests() -> None:
     servers.reset_for_tests()
 
 
-def other_server_notice_file(person_folder: str) -> str:
+def other_address_notice_file(person_folder: str) -> str:
     """The path of the flag that earlier data of the same user id is kept for another server address."""
-    return os.path.join(person_folder, *OTHER_SERVER_NOTICE_PARTS)
+    return os.path.join(person_folder, *OTHER_ADDRESS_NOTICE_PARTS)
 
 
 def notice_file(person_folder: str) -> str:
@@ -112,16 +112,20 @@ def _is_listed_exactly(users: str, name: str) -> bool:
         return any(entry.name == name and entry.is_dir(follow_symlinks=False) for entry in entries)
 
 
+_REPARSE_POINT: Final = 0x400
+"""FILE_ATTRIBUTE_REPARSE_POINT: a junction, a symbolic link, a cloud placeholder or another reparse point on Windows."""
+
+
 def _is_link(folder: str) -> bool:
     try:
         attributes: int = getattr(os.lstat(folder), "st_file_attributes", 0)
-        return os.path.islink(folder) or bool(attributes & 0x400)
+        return os.path.islink(folder) or bool(attributes & _REPARSE_POINT)
     except OSError:
         return True
 
 
 def _run(
-    users: str, user_id: str, segment: str, legacy_segment: str, plain: bool, *, notice: bool = False, other_server: bool = False
+    users: str, user_id: str, segment: str, legacy_segment: str, plain: bool, *, notice: bool = False, other_address: bool = False
 ) -> None:
     folder = os.path.join(users, segment)
     if not plain and not os.path.isdir(folder):
@@ -140,7 +144,7 @@ def _run(
             notice = True
     os.makedirs(folder, exist_ok=True)
     owner_only(folder, directory=True)
-    for flag in ([notice_file(folder)] if notice else []) + ([other_server_notice_file(folder)] if other_server else []):
+    for flag in ([notice_file(folder)] if notice else []) + ([other_address_notice_file(folder)] if other_address else []):
         os.makedirs(os.path.dirname(flag), exist_ok=True)
         owner_only(os.path.dirname(flag), directory=True)
         write_owner_only(flag, b"")
@@ -201,7 +205,12 @@ def record_keys(folder: str) -> list[str | None] | None:
 
 def _record_key(entry: os.DirEntry[str]) -> str | None:
     try:
-        if not entry.is_file(follow_symlinks=False) or entry.stat(follow_symlinks=False).st_size > _MAX_RECORD_BYTES:
+        status = entry.stat(follow_symlinks=False)
+        if (
+            not entry.is_file(follow_symlinks=False)
+            or getattr(status, "st_file_attributes", 0) & _REPARSE_POINT  # a link or a cloud placeholder: not read, as in .NET
+            or status.st_size > _MAX_RECORD_BYTES
+        ):
             return None
         with open(entry.path, "rb") as stream:
             parsed: object = json.loads(stream.read(_MAX_RECORD_BYTES + 1))
@@ -269,7 +278,7 @@ def prepare_server_person(
         if server_folder(users, new, earlier, key, owner) == earlier:
             _run(users, governed_id, earlier, legacy_segment, plain)
             return
-        notice = other_server = False
+        notice = other_address = False
         if not os.path.isdir(os.path.join(users, new)):
             kind = classify_earlier(users, earlier, key, owner)
             # A marked one too: no server person has its name any more, so only this keeps it offered in "Remove my data".
@@ -277,8 +286,8 @@ def prepare_server_person(
                 _set_aside(users, os.path.join(users, earlier), earlier)
                 notice = True
             # Earlier data of this user id that another server address keeps: the person is told it is there, nothing of it.
-            other_server = kind == "theirs" or _another_servers_folder(users, new, key)
-        _run(users, user_id, new, legacy_segment, plain, notice=notice, other_server=other_server)
+            other_address = kind == "theirs" or _another_servers_folder(users, new, key)
+        _run(users, user_id, new, legacy_segment, plain, notice=notice, other_address=other_address)
 
 
 def _another_servers_folder(users: str, new: str, key: str) -> bool:

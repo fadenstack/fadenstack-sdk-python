@@ -222,7 +222,7 @@ def test_an_earlier_folder_that_is_a_link_is_never_kept(tmp_path: Path) -> None:
 
 
 def other_server_flag(folder: str) -> bool:
-    return os.path.isfile(person_folders.other_server_notice_file(folder))
+    return os.path.isfile(person_folders.other_address_notice_file(folder))
 
 
 def test_earlier_data_another_server_alone_recorded_raises_the_other_server_flag_and_stays_untouched() -> None:
@@ -231,7 +231,7 @@ def test_earlier_data_another_server_alone_recorded_raises_the_other_server_flag
     assert other_server_flag(mine)
     assert not os.path.isfile(person_folders.notice_file(mine))  # nothing was set aside
     assert os.path.isfile(os.path.join(folder, "sessions", "docs", "s1.jsonl"))
-    assert Path(person_folders.other_server_notice_file(mine)).read_bytes() == b""  # it names nothing of that data
+    assert Path(person_folders.other_address_notice_file(mine)).read_bytes() == b""  # it names nothing of that data
 
 
 def test_the_same_id_in_another_servers_folder_raises_the_other_server_flag() -> None:
@@ -272,7 +272,7 @@ def test_no_other_server_flag_without_another_servers_data(setup: str) -> None:
 def test_the_other_server_flag_is_raised_once_before_the_new_folder_exists() -> None:
     earlier("user-1", B)
     mine = paths.user(paths.server_user_id(A, "user-1"))
-    os.remove(person_folders.other_server_notice_file(mine))  # the app showed it
+    os.remove(person_folders.other_address_notice_file(mine))  # the app showed it
     person_folders.reset_for_tests()  # a new process
     assert not other_server_flag(paths.user(paths.server_user_id(A, "user-1")))
 

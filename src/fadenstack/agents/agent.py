@@ -668,26 +668,26 @@ class FadenstackAgent:
             os.remove(person_folders.notice_file(paths.user_folder(principal.user_id)))
 
     @property
-    def earlier_data_for_other_server(self) -> bool:
+    def earlier_data_other_address(self) -> bool:
         """True when this person's id has earlier data on this device that another server address keeps, and the app has not yet
         shown that to the person: the folder an earlier version kept for this id names only other servers, or the same id has a
         folder of another server address. The SDK did not open it and keeps it apart; "Remove my data" offers it, named by that
         server's address. Check it after `start`, show a notice once, then call
-        `acknowledge_earlier_data_for_other_server`. False when nobody is signed in, or when there is none. .NET:
-        `EarlierDataForOtherServer`."""
+        `acknowledge_earlier_data_other_address`. False when nobody is signed in, or when there is none. .NET:
+        `EarlierDataOtherAddress`."""
         principal = self._profile.principal if self._profile is not None else None
         return principal is not None and os.path.isfile(
-            person_folders.other_server_notice_file(paths.user_folder(principal.user_id))
+            person_folders.other_address_notice_file(paths.user_folder(principal.user_id))
         )
 
-    def acknowledge_earlier_data_for_other_server(self) -> None:
-        """Says the person has seen the notice (`earlier_data_for_other_server`): removes the flag. It does nothing when there is
-        no flag, and it never touches the other server's data. .NET: `AcknowledgeEarlierDataForOtherServer`."""
+    def acknowledge_earlier_data_other_address(self) -> None:
+        """Says the person has seen the notice (`earlier_data_other_address`): removes the flag. It does nothing when there is
+        no flag, and it never touches the other server's data. .NET: `AcknowledgeEarlierDataOtherAddress`."""
         principal = self._profile.principal if self._profile is not None else None
         if principal is None:
             return
         with contextlib.suppress(OSError):  # gone already, or it could not be removed: the notice shows again at the next start
-            os.remove(person_folders.other_server_notice_file(paths.user_folder(principal.user_id)))
+            os.remove(person_folders.other_address_notice_file(paths.user_folder(principal.user_id)))
 
     @property
     def is_started(self) -> bool:

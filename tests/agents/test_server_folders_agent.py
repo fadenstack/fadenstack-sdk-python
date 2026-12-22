@@ -195,21 +195,21 @@ async def test_earlier_data_of_another_server_address_is_flagged_named_by_its_ad
     person_folders.reset_for_tests()
 
     agent = await agent_of(A)
-    assert agent.earlier_data_for_other_server
+    assert agent.earlier_data_other_address
     assert not agent.earlier_data_set_aside
     [theirs] = [i for i in await agent.my_data_identities(DataScope.ALL_APPS) if not i.is_own_ai]
     assert theirs.server == B + "/"  # as the records keep it: the address the app connects to
     assert not theirs.set_aside
     assert not theirs.shares_sign_in_with_current
-    agent.acknowledge_earlier_data_for_other_server()
-    assert not agent.earlier_data_for_other_server
-    agent.acknowledge_earlier_data_for_other_server()  # gone already: no error
+    agent.acknowledge_earlier_data_other_address()
+    assert not agent.earlier_data_other_address
+    agent.acknowledge_earlier_data_other_address()  # gone already: no error
     assert os.path.isdir(users(f"s.{server_key(B)}.user-1", "sessions"))  # noqa: ASYNC240
     await agent.dispose()
 
     person_folders.reset_for_tests()
     again = await agent_of(A)
-    assert not again.earlier_data_for_other_server
+    assert not again.earlier_data_other_address
     await again.dispose()
 
 
@@ -220,13 +220,13 @@ async def test_an_earlier_folder_another_server_recorded_is_flagged_for_this_one
     as_an_earlier_sdk_left_it(A)
 
     other = await agent_of(B)
-    assert other.earlier_data_for_other_server
+    assert other.earlier_data_other_address
     await other.dispose()
 
 
 async def test_nobody_signed_in_has_no_other_server_flag() -> None:
     agent = await agent_of(A)
-    assert not agent.earlier_data_for_other_server
+    assert not agent.earlier_data_other_address
     await agent.dispose()
 
 
