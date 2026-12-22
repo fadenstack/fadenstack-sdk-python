@@ -66,6 +66,7 @@ from fadenstack.agents.my_data import (
     DataScope,
     MyDataPlan,
     all_app_folders,
+    clean_server_url,
     forget_reasoning,
     path_of,
     plan_removal,
@@ -550,6 +551,7 @@ _MAX_APP_FILE_BYTES: Final = 1024 * 1024
 """The largest file of an app's own folder that goes into an export; a larger one is named as left."""
 
 _STORE, _COPY, _SERVER_LIST, _SECRET, _SKIP, _UNKNOWN = "store", "copy", "server_list", "secret", "skip", "unknown"
+_APP_RECORD: Final = "app_record"  # an app record: its addresses go out as `clean_server_url` keeps them
 
 
 def _is_log(name: str, log: str) -> bool:
@@ -569,7 +571,9 @@ def _kind_of(relative: str) -> str:
         return _SECRET
     if top == "language" and len(parts) == 1:
         return _COPY
-    if top in ("apps", "preferences") and len(parts) == 2 and name.endswith(".json"):
+    if top == "apps" and len(parts) == 2 and name.endswith(".json"):
+        return _APP_RECORD  # a 0.3.3 record can hold a user or a query in its address
+    if top == "preferences" and len(parts) == 2 and name.endswith(".json"):
         return _COPY
     if top == "skills" and len(parts) > 1:
         return _COPY
@@ -753,6 +757,8 @@ class _PersonsFiles:
             kind = _kind_of(relative)
             if kind == _COPY:
                 self.copy(zip_, path, relative)
+            elif kind == _APP_RECORD:
+                self.copy_record(zip_, path, relative)
             elif kind == _SERVER_LIST:
                 self.add_servers(zip_, path, relative)
             elif kind == _SECRET:
@@ -764,7 +770,7 @@ class _PersonsFiles:
         """This app only: its record and its agents' thinking levels (the rest of the person's files stays, other apps use it)."""
         record = path_of(folder, scope.app)
         if os.path.isfile(record):
-            self.copy(zip_, record, "apps/" + os.path.basename(record))
+            self.copy_record(zip_, record, "apps/" + os.path.basename(record))
         self.add_own_reasoning(zip_, os.path.join(folder, "preferences", "reasoning.json"), scope.plan.own_agents)
         self.add_own_told_marks(zip_, folder, scope.app)
         for own in scope.plan.own_folders:
@@ -826,6 +832,31 @@ class _PersonsFiles:
         zip_.add(relative, content, written)
         self.count += 1
         self.kinds.add(relative.split("/", maxsplit=1)[0])
+
+    def copy_record(self, zip_: _Zip, path: str, relative: str) -> None:
+        """An app record with its addresses (`server`, `gateway`) as `clean_server_url` keeps them: without a user and password, a
+        query or a fragment; one that is not an http or https address is left out. A record that is not a JSON object is not
+        exported. .NET: `CopyRecord`."""
+        try:
+            parsed: object = json.loads(read_shared(path).decode("utf-8-sig"))
+            written: float | None = os.path.getmtime(path)
+        except (OSError, ValueError):
+            self.left.append(relative)
+            return
+        if not isinstance(parsed, dict):
+            self.left.append(relative)
+            return
+        record = cast("dict[str, object]", parsed)
+        for field in ("server", "gateway"):
+            if field in record:
+                address = clean_server_url(record[field])
+                if address is None:
+                    del record[field]
+                else:
+                    record[field] = address
+        zip_.add(relative, dotnet_json(record, indented=True).encode("utf-8"), written)
+        self.count += 1
+        self.kinds.add("apps")
 
     def add_servers(self, zip_: _Zip, path: str, relative: str) -> None:
         """The list is decrypted as the MCP store decrypts it; each server goes out with the keys that hold no secret, the address

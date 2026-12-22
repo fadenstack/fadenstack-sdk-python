@@ -39,13 +39,14 @@ from fadenstack.agents.data_rights import (
     write_export,
 )
 from fadenstack.agents.log import AgentLog
-from fadenstack.agents.my_data import DataScope
+from fadenstack.agents.my_data import DataScope, path_of, recorded, try_record
 from fadenstack.agents.my_data_identities import HostDataRemoval, MyDataIdentity
 from fadenstack.agents.session_store import MemorySessionStore
 from fadenstack.agents.user_data import PrincipalIds
 from fadenstack.client.storage import paths
 
 from .my_data_support import (
+    AT,
     PROTECTOR,
     ListLogger,
     approval_store,
@@ -248,6 +249,48 @@ async def test_the_export_holds_all_the_deletion_removes_without_a_key_or_a_secr
     assert "2 MCP server(s)" in readme
     assert "unknown.bin" in readme
     assert "servers.dat.lock" not in readme
+
+
+# Compliance's blind review (22 Dec): a record kept the address as given, with a user and password, a query and a fragment, and
+# the export copied it while its README says no secret goes out.
+def test_a_record_keeps_its_addresses_without_a_user_a_query_or_a_fragment() -> None:
+    try_record(
+        person(),
+        "office",
+        SLUG,
+        AT,
+        server="https://anna:s3cret-pw@API.faden.test/?token=s3cret-query#s3cret-frag",
+        gateway="https://anna:s3cret-pw@faden.test/x?token=s3cret-query",
+    )
+    with open(path_of(person(), "office"), encoding="utf-8") as file:
+        text = file.read()
+    assert "s3cret" not in text
+    assert "anna" not in text
+    assert '"https://api.faden.test/"' in text
+    assert '"https://faden.test/x"' in text
+
+
+async def test_an_earlier_record_goes_out_and_is_read_without_a_user_a_query_or_a_fragment() -> None:
+    seed_record(person(), SLUG, SLUG)
+    earlier = {  # as 0.3.3 wrote it
+        "app": "office",
+        "agents": [SLUG],
+        "server": "https://anna:s3cret-pw@API.faden.test/?token=s3cret-query#s3cret-frag",
+        "gateway": "https://anna:s3cret-pw@faden.test/x?token=s3cret-query",
+        "gateway2": "kept",
+    }
+    write(person(), "apps/office.json", json.dumps(earlier))
+
+    files, _ = await export_all()
+
+    assert not any("s3cret" in text or "anna" in text for text in files.values())
+    office = json.loads(files["apps/office.json"])
+    assert (office["server"], office["gateway"], office["gateway2"]) == (
+        "https://api.faden.test/",
+        "https://faden.test/x",
+        "kept",
+    )
+    assert recorded(person(), "office")[0] == "https://api.faden.test/"
 
 
 async def test_without_a_principal_the_export_holds_the_shared_preferences_too() -> None:

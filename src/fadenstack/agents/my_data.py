@@ -159,8 +159,10 @@ _HTTP_PORTS: Final = {"http": 80, "https": 443}
 
 def clean_server_url(value: object) -> str | None:
     """The address as the records keep it: an http or https URL, normalised (the scheme and host in lower case, the default port
-    left out, `/` for an empty path); None for anything else. TypeScript: `cleanServerUrl`. .NET: `Uri.AbsoluteUri` of an
-    absolute http or https address."""
+    left out, `/` for an empty path), without a user and password, a query or a fragment, where a secret can stand (the export
+    copies the record, and its README says no secret goes out: Compliance's blind review, 22 Dec); None for anything else. The
+    person's folder is keyed without them too (`server_key`), so a record still names its server. A record an earlier version
+    wrote is read through this as well. TypeScript: `cleanServerUrl`. .NET: `MyDataApps.StoredAddress`."""
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -172,13 +174,10 @@ def clean_server_url(value: object) -> str | None:
         return None
     if scheme not in _HTTP_PORTS or not host:
         return None
-    user, at, _ = parts.netloc.rpartition("@")
     shown = f"[{host}]" if ":" in host else host
     if port is not None and port != _HTTP_PORTS[scheme]:
         shown = f"{shown}:{port}"
-    query = f"?{parts.query}" if parts.query else ""
-    fragment = f"#{parts.fragment}" if parts.fragment else ""
-    return f"{scheme}://{user + at}{shown}{parts.path or '/'}{query}{fragment}"
+    return f"{scheme}://{shown}{parts.path or '/'}"
 
 
 def json_instant(moment: datetime) -> str:
