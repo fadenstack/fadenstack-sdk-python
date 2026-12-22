@@ -38,7 +38,7 @@ from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeReply
 
-from .agent_level_support import USERS, agent_for, efforts, gateway_with, signed_in_as
+from .agent_level_support import USERS, agent_for, efforts, gateway_with, kept_id, signed_in_as
 
 AUTO, OFF, LOW, MEDIUM, HIGH = (
     ReasoningLevel.AUTO,
@@ -334,8 +334,9 @@ def ui_of(reasoning: object) -> dict[str, object]:
     return {"ui": {"reasoning": reasoning}}
 
 
-def preferences_of(tmp_path: Path, user: str = "user-1") -> Path:
-    return person_folder(tmp_path, user)
+def preferences_of(_tmp_path: Path, user: str = "user-1") -> Path:
+    """The agent's person: their folder of the fake gateway's server (`users/s.<key>.<id>`)."""
+    return Path(paths.user_folder(kept_id(user)), "preferences")
 
 
 async def test_is_auto_with_nothing_set_and_the_apps_setting_beats_auto() -> None:

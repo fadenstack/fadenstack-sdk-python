@@ -59,9 +59,11 @@ from fadenstack.client.endpoints.endpoint_check import EndpointReportData
 from fadenstack.client.endpoints.text_watermarks import EndpointWatermarkStatus, TextWatermark
 from fadenstack.client.grants import GrantKind
 from fadenstack.client.resources.agent import HostToolCheck, HostToolDecisionKind, HostToolOrigin, HostToolPhase
+from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway, FakeReply, OpenAiFake
 
 from ..client.signed_in import signed_in
+from .agent_level_support import kept_id
 from .grant_helpers import isolated_root  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from .helpers import PAGE_CONTRACT, Pages, setup
 from .my_data_support import PROTECTOR
@@ -510,7 +512,9 @@ class TestTheDataGuard:
         await anna.start()
         assert [info.title for info in await anna.list_sessions()] == ["old chat"]
         await anna.dispose()
-        assert any(f.startswith("users/user-1") for f in folders(tmp_path / "data"))
+        governed_folder = os.path.relpath(paths.user_folder(kept_id("user-1")), paths.data_root()).replace(os.sep, "/")  # noqa: ASYNC240
+        assert governed_folder.startswith("users/s.")  # the server's person, apart per server
+        assert any(f.startswith(governed_folder) for f in folders(tmp_path / "data"))
 
         # The standalone chat is still in its own folder, and nobody else's.
         back = own_agent()
