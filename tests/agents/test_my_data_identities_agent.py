@@ -36,7 +36,7 @@ from fadenstack.client.storage import paths
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeReply
 
-from .agent_level_support import USERS, agent_for
+from .agent_level_support import USERS, agent_for, kept_id
 from .my_data_support import PROTECTOR, folder_of, seed_record, write
 
 APP_A = "Word add-in"
@@ -136,7 +136,7 @@ async def test_the_agent_records_the_server_it_connects_to_and_the_own_ai_record
     a = await anna(gw)
     await a.start()
 
-    with open(os.path.join(folder_of("user-1"), "apps", f"{APP_A}.json"), encoding="utf-8") as stream:  # noqa: ASYNC230
+    with open(os.path.join(folder_of(kept_id("user-1")), "apps", f"{APP_A}.json"), encoding="utf-8") as stream:  # noqa: ASYNC230
         record = json.load(stream)
     assert record["app"] == APP_A
     assert record["server"].rstrip("/") == gw.server_url.rstrip("/")
@@ -175,14 +175,14 @@ async def test_an_identity_a_fresh_listing_does_not_hold_is_refused_and_nothing_
     a = await anna(gateway())
     await a.start()
     seed_all()
-    chats("user-1", AGENT_A, 2)
+    chats(kept_id("user-1"), AGENT_A, 2)
     listed = await a.my_data_identities(DataScope.THIS_APP)
     made = MyDataIdentity(folder="user-9", is_own_ai=False, chats=0)
 
     for bad, error in ((made, ValueError), ("u-2", TypeError), (None, TypeError)):
         with pytest.raises(error):
             await a.delete_my_data(MyDataOptions(scope=DataScope.ALL_APPS, also_for=(listed[0], bad)))  # type: ignore[arg-type]
-    assert chats_of("user-1", AGENT_A) == 2  # not even the identity in use, or the valid one before the refused one
+    assert chats_of(kept_id("user-1"), AGENT_A) == 2  # not even the identity in use, or the valid one before the refused one
     assert chats_of("standalone", AGENT_A) == 3
 
 

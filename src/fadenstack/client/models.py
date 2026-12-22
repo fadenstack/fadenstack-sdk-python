@@ -16,7 +16,7 @@ from enum import StrEnum
 from typing import Any, ClassVar, Final, Literal, TypeAlias, TypeVar, cast
 
 from fadenstack.client.grants import GrantClass, GrantTargetType
-from fadenstack.client.storage.paths import governed_user_id
+from fadenstack.client.storage.paths import governed_user_id, server_user_id
 from fadenstack.client.tools.tool_modes import ToolMode, parse_tool_mode
 
 __all__ = [
@@ -293,8 +293,10 @@ the user are both `standalone`, the standalone principal's own pair (the person'
 under it). `user_store_name` of `fadenstack.agents` keeps an id with this start apart from every other name."""
 
 
-def to_agent_principal(value: object) -> AgentPrincipal | None:
-    """Verified response fields only. Missing identity remains unavailable. TypeScript: `toAgentPrincipal`."""
+def to_agent_principal(value: object, server: str | None = None) -> AgentPrincipal | None:
+    """Verified response fields only. Missing identity remains unavailable. With `server`, the address the client connects to,
+    the user id is the one the SDK keeps for that server's person (`paths.server_user_id`): two servers that give the same user
+    id never share the person's folder, chats, approvals or keys (OWASP ASVS 5.0 V8.2.2). TypeScript: `toAgentPrincipal`."""
     p = _obj(value)
     tenant_id = _str(p.get("tenant_id"))
     user = _str(p.get("user_id"))
@@ -306,7 +308,7 @@ def to_agent_principal(value: object) -> AgentPrincipal | None:
     # PARITY: TypeScript marks only the pair tenant `standalone`, user `standalone`: its store names carry the tenant. The
     # device's folders here are .NET's, `users/<user>/` without the tenant, so a user a server names `standalone` (any case) in
     # any tenant is marked, as .NET marks it; otherwise it would get the person's own AI's folder (ASVS 5.0 V8.2.2).
-    user_id = governed_user_id(user)
+    user_id = server_user_id(server, user) if server is not None else governed_user_id(user)
     return AgentPrincipal(tenant_id, user_id, agent_id, _str(p.get("device_id")))
 
 
@@ -419,8 +421,8 @@ def _tool_contract_entry(e: object) -> ToolContractEntry:
     )
 
 
-def to_agent_profile(json: object) -> AgentProfile:
-    """The profile from the gateway's snake_case JSON. TypeScript: `toAgentProfile`."""
+def to_agent_profile(json: object, server: str | None = None) -> AgentProfile:
+    """The profile from the gateway's snake_case JSON; `server` as for `to_agent_principal`. TypeScript: `toAgentProfile`."""
     p = _obj(json)
     local_mcp = _obj(p.get("local_mcp"))
     modes = _obj(p.get("tool_modes"))
@@ -435,7 +437,7 @@ def to_agent_profile(json: object) -> AgentProfile:
     local_skills = _obj(p.get("local_skills"))
     builtin_skills = _obj(p.get("builtin_skills"))
     return AgentProfile(
-        principal=to_agent_principal(p.get("principal")),
+        principal=to_agent_principal(p.get("principal"), server),
         id=_text(p.get("id"), ""),
         slug=_text(p.get("slug"), ""),
         name=_text(p.get("name"), _text(p.get("slug"), "")),

@@ -183,12 +183,17 @@ class AgentResource:
         self.provenance = AgentProvenanceResource(transport, agent)
         """The agent's provenance routes: its marking policy, signed records of placements, placement reports."""
 
+    def _server(self) -> str:
+        """The address the person's id is kept for: the API's, else the server's (where the sign-in goes). .NET:
+        `ApiUrl ?? ServerUrl`."""
+        return str(self._transport.api_url)
+
     def _route(self, rest: str) -> httpx2.URL:
         return self._transport.gateway(f"v1/agents/{encode_uri_component(self.agent)}/{rest}")
 
     async def get_profile(self) -> AgentProfile:
         """The agent's current version: model, tool contract, local MCP mode, tool modes; never its instructions."""
-        return to_agent_profile(await self._transport.get(self._route("profile")))
+        return to_agent_profile(await self._transport.get(self._route("profile")), self._server())
 
     async def list_tools(self) -> list[AgentToolInfo] | None:
         """The tools of the organisation's MCP servers for the signed-in user and this agent, each with whether it is allowed
@@ -229,7 +234,7 @@ class AgentResource:
             raise to_api_error(response, text)
         parsed: object = json.loads(text)
         p = cast("dict[str, Any]", parsed) if isinstance(parsed, dict) else {}
-        principal = to_agent_principal(p.get("principal"))
+        principal = to_agent_principal(p.get("principal"), self._server())
         decision, tool_class, mode = p.get("decision"), p.get("tool_class"), p.get("effective_tool_mode")
         profile_stamp, arguments_stamp, decision_stamp = p.get("profile_stamp"), p.get("arguments_stamp"), p.get("decision_stamp")
         required, message = p.get("required_by_rule"), p.get("message")

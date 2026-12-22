@@ -47,7 +47,7 @@ from fadenstack.secrets import SecretProtectionError
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeModelRequest, FakeReply, last_tool_results
 
-from .agent_level_support import USERS, agent_for, file_exists
+from .agent_level_support import USERS, agent_for, file_exists, kept_id
 from .helpers import PAGE_CONTRACT, Pages
 from .my_data_support import PROTECTOR
 
@@ -97,7 +97,7 @@ async def chat(agent: FadenstackAgent, text: str = SECRET) -> None:
 
 
 def person(user: str = "user-1") -> str:
-    return paths.user_folder(user)
+    return paths.user_folder(kept_id(user))
 
 
 def every_byte(folder: str) -> bytes:

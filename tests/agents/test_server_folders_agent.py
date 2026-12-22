@@ -1,0 +1,168 @@
+"""Two servers that give the same user id, through whole agents: each keeps its own chats, its own "Allow always" and its own
+folder, and an earlier folder is kept, left or set aside as its app records say. .NET: `ServerFolderTests.cs`. TypeScript:
+`serverStores.test.ts`. The storage rules alone are in `tests/client/test_server_folders.py`."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from fadenstack.agents.agent import FadenstackAgent
+from fadenstack.agents.approvals import ApprovalDecision, ApprovalRequest
+from fadenstack.agents.builder import AgentBuilder
+from fadenstack.agents.my_data import DataScope
+from fadenstack.client.storage import paths, person_folders
+from fadenstack.client.storage.servers import server_key
+from fadenstack.client.tools.tool_modes import ToolMode
+from fadenstack.testing import FakeAgent, FakeGateway
+from fadenstack.testing.fake_gateway import FakeModelRequest, FakeReply, last_tool_results
+
+from .agent_level_support import USERS, agent_for, kept_id
+from .helpers import PAGE_CONTRACT, Pages
+from .my_data_support import PROTECTOR
+
+A = "https://a.example"
+B = "https://b.example"
+
+
+@pytest.fixture(autouse=True)
+def _root(tmp_path: Path) -> Iterator[None]:
+    person_folders.reset_for_tests()
+    with paths.use_root_for_tests(tmp_path / "root"):
+        yield
+    person_folders.reset_for_tests()
+
+
+def _model(request: FakeModelRequest) -> FakeReply:
+    if last_tool_results(request):
+        return FakeReply(text="Done.")
+    return FakeReply(tool_calls=[{"id": "c-1", "name": "write_page", "arguments": {"page": 8, "text": "x"}}])
+
+
+def gateway(server: str) -> FakeGateway:
+    return FakeGateway(
+        server_url=server,
+        users=USERS,  # anna is user-1 on both
+        principal=True,
+        model=_model,
+        agents=[FakeAgent(slug="docs", contract=list(PAGE_CONTRACT))],
+    )
+
+
+async def agent_of(server: str, asked: list[str] | None = None) -> FadenstackAgent:
+    pages = Pages()
+
+    async def always(request: ApprovalRequest) -> ApprovalDecision:
+        if asked is not None:
+            asked.append(request.tool_name)
+        return ApprovalDecision.approve_always()
+
+    def configured(builder: AgentBuilder) -> AgentBuilder:
+        return builder.add_tools(pages.read, pages.write, pages.delete).use_approvals(always).use_secret_protector(PROTECTOR)
+
+    agent: FadenstackAgent = await agent_for(gateway(server), "anna@example.com", configured, memory_sessions=False)
+    await agent.start()
+    return agent
+
+
+async def chat(agent: FadenstackAgent) -> None:
+    await (await agent.start_session(ToolMode.ASK)).send("The merger closes on Friday.")
+
+
+def users(*parts: str) -> str:
+    return os.path.join(paths.data_root(), "users", *parts)
+
+
+def as_an_earlier_sdk_left_it(server: str | None, *others: str) -> None:
+    """Turns server A's folder of Anna into the folder an app on 0.3.4 kept (`users/user-1`), its app record naming `server`
+    (none for None), plus a record per other server. A new process start follows."""
+    os.rename(users(f"s.{server_key(A)}.user-1"), users("user-1"))
+    os.remove(users("user-1", person_folders.OWNER_RECORD_NAME))  # 0.3.4 kept none
+    apps = Path(users("user-1"), "apps")
+    for record in apps.glob("*.json"):
+        data = json.loads(record.read_text(encoding="utf-8"))
+        if server is None:
+            data.pop("server", None)
+        else:
+            data["server"] = server
+        record.write_text(json.dumps(data), encoding="utf-8")
+    for i, other in enumerate(others):
+        (apps / f"other-{i}.json").write_text(json.dumps({"app": f"other-{i}", "agents": ["docs"], "server": other}), "utf-8")
+    person_folders.reset_for_tests()
+
+
+async def test_two_servers_that_give_the_same_user_id_keep_their_chats_and_approvals_apart() -> None:
+    first = await agent_of(A)
+    await chat(first)
+    assert first.profile.principal is not None
+    assert first.profile.principal.user_id == kept_id("user-1", A)
+    await first.dispose()
+
+    asked: list[str] = []
+    second = await agent_of(B, asked)
+    assert await second.list_sessions() == []  # A's chat is not listed, so it cannot be continued or sent to B
+    assert await second.list_approvals() == []
+    await chat(second)
+    assert asked == ["write_page"]  # A's "Allow always" does not count on B: the person is asked
+    await second.dispose()
+
+    assert os.path.isdir(users(f"s.{server_key(A)}.user-1"))  # noqa: ASYNC240
+    assert os.path.isdir(users(f"s.{server_key(B)}.user-1"))  # noqa: ASYNC240
+    again = await agent_of(A)
+    assert len(await again.list_sessions()) == 1
+    assert [a.tool for a in await again.list_approvals()] == ["write_page"]
+    await again.dispose()
+
+
+async def test_an_earlier_folder_this_servers_apps_alone_recorded_stays_in_place_with_its_chats() -> None:
+    first = await agent_of(A)
+    await chat(first)
+    await first.dispose()
+    as_an_earlier_sdk_left_it(A + "/")
+
+    again = await agent_of(A)
+    assert again.profile.principal is not None
+    assert paths.user_folder(again.profile.principal.user_id) == users("user-1")
+    assert len(await again.list_sessions()) == 1
+    assert not again.earlier_data_set_aside
+    await again.dispose()
+
+
+async def test_an_earlier_folder_another_server_recorded_stays_theirs() -> None:
+    first = await agent_of(A)
+    await chat(first)
+    await first.dispose()
+    as_an_earlier_sdk_left_it(A)
+
+    other = await agent_of(B)
+    assert await other.list_sessions() == []
+    assert not other.earlier_data_set_aside
+    assert os.path.isdir(users("user-1", "sessions"))  # noqa: ASYNC240
+    await other.dispose()
+
+
+@pytest.mark.parametrize(
+    ("record", "others"),
+    [(None, ()), (A, (B,))],
+    ids=["no server recorded", "this server and another"],
+)
+async def test_an_earlier_folder_not_this_servers_alone_is_set_aside_offered_and_told(
+    record: str | None, others: tuple[str, ...]
+) -> None:
+    first = await agent_of(A)
+    await chat(first)
+    await first.dispose()
+    as_an_earlier_sdk_left_it(record, *others)
+
+    again = await agent_of(A)
+    assert await again.list_sessions() == []
+    assert again.earlier_data_set_aside
+    [aside] = [i for i in await again.my_data_identities(DataScope.ALL_APPS) if i.set_aside]
+    assert aside.folder.startswith("aside.")
+    assert aside.folder.endswith(".user-1")
+    assert not os.path.isdir(users("user-1"))  # noqa: ASYNC240
+    await again.dispose()

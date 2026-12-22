@@ -33,7 +33,7 @@ from fadenstack.client.tools.tool_modes import ToolClass, ToolMode
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeReply
 
-from .agent_level_support import USERS, agent_for
+from .agent_level_support import USERS, agent_for, kept_id
 from .my_data_support import AT, PROTECTOR
 
 APP_A = "Word add-in"
@@ -79,7 +79,7 @@ async def seed_own(agent: FadenstackAgent, text: str) -> str:
 
 
 def person() -> str:
-    return paths.user_folder("user-1")
+    return paths.user_folder(kept_id("user-1"))
 
 
 def exists(*parts: str) -> bool:

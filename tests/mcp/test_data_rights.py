@@ -21,7 +21,7 @@ from fadenstack.mcp import McpModule, mcp_module
 from fadenstack.testing import FakeAgent, FakeGateway
 from fadenstack.testing.fake_gateway import FakeReply
 
-from ..agents.agent_level_support import USERS, signed_in_as
+from ..agents.agent_level_support import USERS, kept_id, signed_in_as
 from ..agents.my_data_support import PROTECTOR
 from .fake_server import FakeMcpServer
 
@@ -29,7 +29,7 @@ SECRET = "Bearer s3cret-token-value-0123456789"
 
 
 def mcp_folder(user: str) -> str:
-    return os.path.join(paths.user_folder(user), "mcp")
+    return os.path.join(paths.user_folder(kept_id(user)), "mcp")
 
 
 async def agent_for(gateway: FakeGateway, email: str, module: McpModule) -> FadenstackAgent:
