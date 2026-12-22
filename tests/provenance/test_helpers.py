@@ -8,13 +8,15 @@ Not portable: none.
 from __future__ import annotations
 
 import json
+import random
 import re
+import time
 from typing import cast
 
 from fadenstack.client import DEFAULT_PROVENANCE_POLICY, EditKind, ProvenancePolicy
 from fadenstack.client.provenance import OnMissing
-from fadenstack.provenance.edit_kind import edit_similarity, similarity_classifier, suggest_edit_kind
-from fadenstack.provenance.personal_data import PersonalDataKind, find_personal_data
+from fadenstack.provenance.edit_kind import _Characters, edit_similarity, similarity_classifier, suggest_edit_kind
+from fadenstack.provenance.personal_data import PersonalDataKind, _emails, _phones, find_personal_data
 from fadenstack.provenance.policy import tighten_policy
 from fadenstack.provenance.types import EditClassification, EditDecision
 
@@ -52,6 +54,42 @@ def test_measures_word_similarity_ignoring_case_punctuation_and_white_space() ->
     assert edit_similarity("a b c d", "a x c d") == 0.75
     assert edit_similarity("", "") == 1
     assert edit_similarity("\u4f1a\u8bae\u5728\u5468\u4e94", "\u4f1a\u8bae\u5728\u5468\u4e00") == 0.8  # each CJK character a word
+
+
+def test_does_not_compare_words_character_by_character_beyond_a_bound_two_long_words_are_too_long_to_compare() -> None:
+    started = time.perf_counter()
+    assert edit_similarity("a" * 20_000, "b" * 20_000) == 0
+    assert suggest_edit_kind("a" * 20_000, "a" * 19_999 + "b") == "rewritten"
+    assert time.perf_counter() - started < 1  # quadratic in the word's length before: over ten minutes
+    assert suggest_edit_kind(f"{'x' * 300} end", f"{'x' * 299}y end") == "corrected"
+
+
+def test_compares_long_words_within_the_bound_in_one_pass_over_each() -> None:
+    started = time.perf_counter()
+    assert edit_similarity("a" * 15_000, "a" * 14_999 + "b") == 1 - 1 / 15_000  # 225 million character pairs
+    assert time.perf_counter() - started < 3  # the table of every character with every other: about three minutes
+
+
+def _table(x: str, y: str) -> int:
+    """The edit distance by code point, from the table of every character with every other."""
+    previous = list(range(len(y) + 1))
+    for i, p in enumerate(x, 1):
+        current = [i]
+        for j, q in enumerate(y, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (p != q)))
+        previous = current
+    return previous[len(y)]
+
+
+def test_the_word_distance_is_the_tables_for_words_of_every_length() -> None:
+    rng = random.Random(2026)  # noqa: S311 -- a fixed seed, not a secret
+    letters = ["a", "b", "\u00e4", "\u4f1a", "\U0001f600"]  # one outside the Basic Multilingual Plane counts once
+    for _ in range(3000):
+        longest = rng.choice([0, 1, 2, 5, 31, 32, 33, 64, 65, 70])
+        alphabet = letters[: rng.randint(1, len(letters))]
+        x = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, longest)))
+        y = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, longest + 3)))
+        assert _Characters(y).distance(x) == _table(x, y), (x, y)
 
 
 def test_gives_the_reason_the_dotnet_sdk_gives() -> None:
@@ -207,3 +245,44 @@ def test_find_personal_data_finds_addresses_numbers_and_known_values_never_ids_o
     )
     record = json.dumps({"id": "3f2c8a8e-1234-4567-8901-234567890123", "created_at": "2026-10-18T09:30:00.123Z", "v": 1})
     assert find_personal_data(record) == []
+
+
+def test_find_personal_data_reads_long_runs_without_a_match_in_linear_time() -> None:
+    # The patterns read such a run again from each of its characters before: over ten seconds for 50 KB.
+    half = 500_000
+    for text in ["a" * half, "1." * (half // 2), "x@" + "a-" * (half // 2), "x@" + "a." * (half // 2), " 1-" * (half // 3)]:
+        started = time.perf_counter()
+        find_personal_data(text)
+        assert time.perf_counter() - started < 3, text[:6]
+
+
+def test_find_personal_data_finds_what_the_patterns_found() -> None:
+    # The run before an @, the domain up to its last part of two letters or more, whole numbers.
+    def found(text: str) -> list[str]:
+        return [f"{f.kind}:{f.value}" for f in find_personal_data(text)]
+
+    assert found("a@b@c.de x.y@mail.example.co1 z@q.r") == ["email:b@c.de", "email:x.y@mail.example.co"]
+    assert found("+49 (30) 123-4567-x and 1-2-3-4-5-6-7") == ["phone:1-2-3-4-5-6-7"]  # no number ends before a "-"
+    assert found("tel 030 1234567. or 030/123 45") == ["phone:030 1234567", "phone:030/123 45"]
+
+
+# The patterns the one-pass finders replaced, kept here to compare the two on generated texts.
+_OLD_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", re.ASCII)
+_OLD_PHONE = re.compile(r"(?<![A-Za-z0-9_.:-])\+?[0-9][0-9 ()/.-]{5,}[0-9](?![A-Za-z0-9_-])", re.ASCII)
+
+
+def test_the_one_pass_finders_give_the_matches_of_the_patterns() -> None:
+    rng = random.Random(600)  # noqa: S311 -- a fixed seed, not a secret
+    pieces = [*"aZ09_.:-@+%()/ \t", "de", "co", "123", "4567", "(30)", "+49", "\u00e4", "\U0001f600"]
+
+    def part(characters: str, longest: int) -> str:
+        return "".join(rng.choice(characters) for _ in range(rng.randint(0, longest)))
+
+    def address() -> str:
+        labels = ".".join(part("ab1-Z", 4) for _ in range(rng.randint(0, 4)))
+        return part("ab1._%+-", 5) + "@" + labels + rng.choice(["", ".", "-"])
+
+    for _ in range(4000):
+        text = "".join(address() if rng.random() < 0.3 else rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        assert _emails(text) == [(m.start(), m.end()) for m in _OLD_EMAIL.finditer(text)], text
+        assert _phones(text) == [(m.start(), m.end()) for m in _OLD_PHONE.finditer(text)], text
