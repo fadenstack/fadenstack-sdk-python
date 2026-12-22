@@ -294,7 +294,7 @@ under it). `user_store_name` of `fadenstack.agents` keeps an id with this start 
 
 
 def to_agent_principal(value: object, server: str | None = None) -> AgentPrincipal | None:
-    """Verified response fields only. Missing identity remains unavailable. With `server`, the address the client connects to,
+    """Verified response fields only. Missing identity remains unavailable. With `server`, the server's address (`server_url`),
     the user id is the one the SDK keeps for that server's person (`paths.server_user_id`): two servers that give the same user
     id never share the person's folder, chats, approvals or keys (OWASP ASVS 5.0 V8.2.2). TypeScript: `toAgentPrincipal`."""
     p = _obj(value)

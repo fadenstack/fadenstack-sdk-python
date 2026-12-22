@@ -324,7 +324,7 @@ _SERVER_USER_ID: Final = re.compile(rf"s\.([0-9a-f]{{{SERVER_KEY_LENGTH}}})\.(.+
 
 def server_user_id(server: str, user_id: str) -> str:
     """The id the SDK keeps for a person a server signed in (`AgentPrincipal.user_id`): `s.<key>.<user id>`, with the key of the
-    address the client connects to (`servers.server_key`) and the user id exactly as the server gave it. Two servers that give
+    server's address, `server_url` (`servers.server_key`), and the user id exactly as the server gave it. Two servers that give
     the same user id get two ids, and so two folders (OWASP ASVS 5.0 V8.2.2). Raises `ValueError` for an address that is not an
     http or https URL. The id stays on the device: what goes to a server is its own user id. .NET:
     `FadenstackPaths.ServerUserId`."""

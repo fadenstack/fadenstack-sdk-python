@@ -15,6 +15,8 @@ from fadenstack.agents.agent import FadenstackAgent
 from fadenstack.agents.approvals import ApprovalDecision, ApprovalRequest
 from fadenstack.agents.builder import AgentBuilder
 from fadenstack.agents.my_data import DataScope
+from fadenstack.client import FadenstackClient
+from fadenstack.client.auth.tokens import login_with_password
 from fadenstack.client.storage import paths, person_folders
 from fadenstack.client.storage.servers import server_key
 from fadenstack.client.tools.tool_modes import ToolMode
@@ -27,6 +29,8 @@ from .my_data_support import PROTECTOR
 
 A = "https://a.example"
 B = "https://b.example"
+API = "https://api.a.example"
+"""Server A's API address, which one app sets and another does not."""
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +57,7 @@ def gateway(server: str) -> FakeGateway:
     )
 
 
-async def agent_of(server: str, asked: list[str] | None = None) -> FadenstackAgent:
+async def agent_of(server: str, asked: list[str] | None = None, api: str | None = None) -> FadenstackAgent:
     pages = Pages()
 
     async def always(request: ApprovalRequest) -> ApprovalDecision:
@@ -64,7 +68,14 @@ async def agent_of(server: str, asked: list[str] | None = None) -> FadenstackAge
     def configured(builder: AgentBuilder) -> AgentBuilder:
         return builder.add_tools(pages.read, pages.write, pages.delete).use_approvals(always).use_secret_protector(PROTECTOR)
 
-    agent: FadenstackAgent = await agent_for(gateway(server), "anna@example.com", configured, memory_sessions=False)
+    fake = gateway(server)
+    if api is None:
+        agent: FadenstackAgent = await agent_for(fake, "anna@example.com", configured, memory_sessions=False)
+    else:
+        client, tokens = FadenstackClient.for_agent(server_url=server, api_url=api, agent="docs", transport=fake.transport)
+        token = await login_with_password(api_url=server, email="anna@example.com", password="secret", transport=fake.transport)
+        await tokens.sign_in(token, "Test device")
+        agent = configured(FadenstackAgent.create_builder().use_client(client)).build()
     await agent.start()
     return agent
 
@@ -77,13 +88,19 @@ def users(*parts: str) -> str:
     return os.path.join(paths.data_root(), "users", *parts)
 
 
+NO_RECORD = "no record"
+
+
 def as_an_earlier_sdk_left_it(server: str | None, *others: str) -> None:
     """Turns server A's folder of Anna into the folder an app on 0.3.4 kept (`users/user-1`), its app record naming `server`
-    (none for None), plus a record per other server. A new process start follows."""
+    (none for None, no record at all for `NO_RECORD`), plus a record per other server. A new process start follows."""
     os.rename(users(f"s.{server_key(A)}.user-1"), users("user-1"))
     os.remove(users("user-1", person_folders.OWNER_RECORD_NAME))  # 0.3.4 kept none
     apps = Path(users("user-1"), "apps")
     for record in apps.glob("*.json"):
+        if server == NO_RECORD:
+            record.unlink()
+            continue
         data = json.loads(record.read_text(encoding="utf-8"))
         if server is None:
             data.pop("server", None)
@@ -142,13 +159,16 @@ async def test_an_earlier_folder_another_server_recorded_stays_theirs() -> None:
     assert await other.list_sessions() == []
     assert not other.earlier_data_set_aside
     assert os.path.isdir(users("user-1", "sessions"))  # noqa: ASYNC240
+    # Its records were read before this app wrote its own, which went to its own folder.
+    assert [r["server"] for r in records("user-1")] == [A]
+    assert [r["server"] for r in records(f"s.{server_key(B)}.user-1")] == [B + "/"]
     await other.dispose()
 
 
 @pytest.mark.parametrize(
     ("record", "others"),
-    [(None, ()), (A, (B,))],
-    ids=["no server recorded", "this server and another"],
+    [(NO_RECORD, ()), (None, ()), (A, (B,))],
+    ids=["no record", "no server recorded", "this server and another"],
 )
 async def test_an_earlier_folder_not_this_servers_alone_is_set_aside_offered_and_told(
     record: str | None, others: tuple[str, ...]
@@ -208,3 +228,50 @@ async def test_nobody_signed_in_has_no_other_server_flag() -> None:
     agent = await agent_of(A)
     assert not agent.earlier_data_for_other_server
     await agent.dispose()
+
+
+def records(folder: str) -> list[dict[str, object]]:
+    apps = Path(users(folder, "apps"))
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(apps.glob("*.json"))] if apps.is_dir() else []
+
+
+async def test_an_earlier_folder_without_a_record_is_set_aside_before_this_app_records_itself() -> None:
+    """The earlier folder's records are read before this app writes its own: otherwise its new record would be the one record,
+    and the folder would be kept as this server's."""
+    first = await agent_of(A)
+    await chat(first)
+    await first.dispose()
+    as_an_earlier_sdk_left_it(NO_RECORD)
+
+    again = await agent_of(A)
+    assert again.earlier_data_set_aside
+    [aside] = [n for n in os.listdir(users()) if n.startswith("aside.")]
+    assert records(aside) == []
+    assert [r["server"] for r in records(f"s.{server_key(A)}.user-1")] == [A + "/"]
+    await again.dispose()
+
+
+async def test_the_key_comes_from_the_server_address_whatever_api_address_an_app_sets() -> None:
+    plain = await agent_of(A)
+    assert plain.profile.principal is not None
+    await plain.dispose()
+    person_folders.reset_for_tests()
+
+    with_api = await agent_of(A, api=API)
+    assert with_api.profile.principal is not None
+    assert with_api.profile.principal.user_id == plain.profile.principal.user_id == kept_id("user-1", A)
+    await with_api.dispose()
+
+
+async def test_an_earlier_folder_whose_records_name_the_api_address_and_the_server_address_stays_in_place() -> None:
+    first = await agent_of(A)
+    await chat(first)
+    await first.dispose()
+    as_an_earlier_sdk_left_it(API + "/", A)
+
+    again = await agent_of(A, api=API)
+    assert again.profile.principal is not None
+    assert paths.user_folder(again.profile.principal.user_id) == users("user-1")
+    assert len(await again.list_sessions()) == 1
+    assert not again.earlier_data_set_aside
+    await again.dispose()

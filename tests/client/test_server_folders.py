@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from fadenstack.client.models import to_agent_principal
-from fadenstack.client.storage import paths, person_folders
+from fadenstack.client.storage import paths, person_folders, servers
 from fadenstack.client.storage.servers import server_address, server_key
 
 A = "https://a.example"
@@ -287,3 +287,47 @@ def test_another_servers_folder_that_is_a_link_does_not_count(tmp_path: Path) ->
     except OSError:
         pytest.skip("symbolic links need a privilege here")
     assert not other_server_flag(paths.user(paths.server_user_id(A, "user-1")))
+
+
+API = "https://api.a.example"
+
+
+def test_a_record_naming_the_noted_api_address_counts_as_this_servers() -> None:
+    servers.note_api_address(A, API)
+    folder = earlier("user-1", API + "/", A)
+    assert paths.user(paths.server_user_id(A, "user-1")) == folder
+    assert aside() == []
+
+
+def test_without_the_api_address_noted_a_record_naming_it_is_another_servers() -> None:
+    earlier("user-1", API, A)
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    assert os.path.basename(mine) == f"s.{server_key(A)}.user-1"
+    assert len(aside()) == 1  # this server and, as far as this process knows, another
+
+
+def test_records_of_other_servers_only_stay_theirs_with_the_api_address_noted() -> None:
+    servers.note_api_address(A, API)
+    folder = earlier("user-1", B)
+    mine = paths.user(paths.server_user_id(A, "user-1"))
+    assert os.path.basename(mine) == f"s.{server_key(A)}.user-1"
+    assert os.path.isdir(folder)
+    assert other_server_flag(mine)
+
+
+def test_a_folder_keyed_by_the_api_address_is_not_another_servers() -> None:
+    servers.note_api_address(A, API)
+    os.makedirs(users(f"s.{server_key(API)}.user-1", "sessions"))
+    assert not other_server_flag(paths.user(paths.server_user_id(A, "user-1")))
+
+
+@pytest.mark.parametrize("api", [A, A + "/", "not an address", None])
+def test_nothing_is_noted_for_the_servers_own_address_or_none(api: str | None) -> None:
+    servers.note_api_address(A, api)
+    assert servers.keys_of_this_server(server_key(A)) == frozenset({server_key(A)})
+
+
+def test_a_new_process_start_forgets_the_noted_api_addresses() -> None:
+    servers.note_api_address(A, API)
+    person_folders.reset_for_tests()
+    assert servers.keys_of_this_server(server_key(A)) == frozenset({server_key(A)})

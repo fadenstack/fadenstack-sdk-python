@@ -15,6 +15,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Final, Literal
 
+from fadenstack.client.storage import servers
 from fadenstack.client.storage.servers import SERVER_KEY_LENGTH, server_key_or_none
 from fadenstack.secrets import owner_only, write_owner_only
 
@@ -67,10 +68,11 @@ def is_listable(folder: str) -> bool:
 
 
 def reset_for_tests() -> None:
-    """Makes the next `prepare` run again, as a new process start would."""
+    """Makes the next `prepare` run again, as a new process start would; the API addresses noted are forgotten too."""
     with _lock:
         _done.clear()
         _resolved.clear()
+    servers.reset_for_tests()
 
 
 def other_server_notice_file(person_folder: str) -> str:
@@ -210,10 +212,11 @@ def _record_key(entry: os.DirEntry[str]) -> str | None:
 
 def classify_earlier(users: str, earlier: str, key: str, owner: str) -> Earlier:
     """What the earlier folder `users/<earlier>` of a person of the server with `key` is to them; `owner` is the SHA-256 of the
-    id the folder is named for. `keep`: its records all name this server, there is at least one, and an owner record, if there
-    is one, names that id. `theirs`: its records all name other servers. `aside`: it has no record, a record without a server,
-    records of this server and another, or an owner record of another id. `marked`: an earlier start marked it as a folder two
-    ids may share. `none`: there is none, it is empty, or it is a link."""
+    id the folder is named for. A record is this server's when it names the server's address or an API address noted for it
+    (`servers.keys_of_this_server`). `keep`: its records are all this server's, there is at least one, and an owner record, if
+    there is one, names that id. `theirs`: its records all name other servers. `aside`: it has no record, a record without a
+    server, records of this server and another, or an owner record of another id. `marked`: an earlier start marked it as a
+    folder two ids may share. `none`: there is none, it is empty, or it is a link."""
     folder = os.path.join(users, earlier)
     # No earlier name starts with `s.` (a plain id has no dot); checked anyway, so a server's new folder is never another's.
     if earlier.lower().startswith("s.") or not _is_listed_exactly(users, earlier) or _is_link(folder) or not os.listdir(folder):
@@ -223,9 +226,10 @@ def classify_earlier(users: str, earlier: str, key: str, owner: str) -> Earlier:
     if _owner_differs(folder, owner):
         return "aside"
     keys = record_keys(folder)
-    if keys and all(k == key for k in keys):
+    ours = servers.keys_of_this_server(key)
+    if keys and all(k in ours for k in keys):
         return "keep"
-    if keys and all(k is not None and k != key for k in keys):
+    if keys and all(k is not None and k not in ours for k in keys):
         return "theirs"
     return "aside"
 
@@ -281,6 +285,7 @@ def _another_servers_folder(users: str, new: str, key: str) -> bool:
     """Whether `users` holds the folder of the same name for another server key (`s.<other key>.<same name>`) that is a
     directory and not a link or other reparse point."""
     name = new[len(f"s.{key}.") :]
+    ours = servers.keys_of_this_server(key)
     try:
         with os.scandir(users) as scanned:
             entries = [(entry.name, entry.path) for entry in scanned if entry.is_dir(follow_symlinks=False)]
@@ -288,7 +293,7 @@ def _another_servers_folder(users: str, new: str, key: str) -> bool:
         return False
     for entry_name, path in entries:
         found = _SERVER_FOLDER.fullmatch(entry_name)
-        if found is not None and found.group(1) != key and found.group(2) == name and not _is_link(path):
+        if found is not None and found.group(1) not in ours and found.group(2) == name and not _is_link(path):
             return True
     return False
     for entry in entries:

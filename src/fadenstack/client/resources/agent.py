@@ -53,6 +53,7 @@ from fadenstack.client.models import (
 from fadenstack.client.resources.agent_setup import js_string
 from fadenstack.client.resources.provenance import AgentProvenanceResource
 from fadenstack.client.server_tools import AgentToolInfo, to_agent_tool_list
+from fadenstack.client.storage import servers
 from fadenstack.client.tools.tool_modes import ToolClass, ToolMode
 
 if TYPE_CHECKING:
@@ -184,9 +185,12 @@ class AgentResource:
         """The agent's provenance routes: its marking policy, signed records of placements, placement reports."""
 
     def _server(self) -> str:
-        """The address the person's id is kept for: the API's, else the server's (where the sign-in goes). .NET:
-        `ApiUrl ?? ServerUrl`."""
-        return str(self._transport.api_url)
+        """The address the person's id is kept for: the server's (`server_url`), which gives the profile and so names the
+        person. An API address of its own does not change it, but an earlier app record that names it still counts as this
+        server's (`servers.note_api_address`). .NET: `ServerUrl`."""
+        server = str(self._transport.server_url)
+        servers.note_api_address(server, str(self._transport.api_url))
+        return server
 
     def _route(self, rest: str) -> httpx2.URL:
         return self._transport.gateway(f"v1/agents/{encode_uri_component(self.agent)}/{rest}")
