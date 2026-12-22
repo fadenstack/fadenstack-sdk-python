@@ -626,24 +626,45 @@ def remove_app_data(person_folder: str, this_app: str, plan: MyDataPlan) -> tupl
     """Removes what `plan` takes from the person's folder and says how many items went and how many app folders were left: each
     own agent's sessions and "Allow always", its thinking level, this app's own folders, this app's record; with
     `plan.shared_goes`, the whole folder. The approvals' seal key goes once no approvals are left. An app folder that cannot go
-    (a file in use) is counted as left and the rest still goes. .NET: `MyDataApps.Remove`."""
+    (a file in use) is counted as left and the rest still goes; so is what a link in the person's folder leads to: it may be
+    another person's data, so nothing is removed through one (`person_folders.link_on`; OWASP ASVS 5.0 V5.3.2). .NET:
+    `MyDataApps.Remove`."""
     if plan.shared_goes:
         return person_folders_of.remove_whole(person_folder, plan.all_folders)
     chat_removals.removing(person_folder, plan.own_agents)
+    if person_folders_of.is_link(person_folder):
+        return 0, 1  # the person's folder is itself a link: nothing behind it is this person's for certain
     removed, left = person_folders_of.remove(person_folder, plan.own_folders)
+    linked: set[str] = set()
+
+    def reached(*parts: str) -> bool:
+        link = person_folders_of.link_on(person_folder, *parts)
+        if link is None:
+            return True
+        linked.add(link)
+        return False
+
     for agent in plan.own_agents:
         safe = paths.safe_name(agent)
         sessions = os.path.join(person_folder, "sessions", safe)
-        if os.path.isdir(sessions):
+        if reached("sessions", safe) and os.path.isdir(sessions):
             paths.delete_under_data(sessions)
             removed += 1
-        removed += _delete_file(os.path.join(person_folder, "approvals", safe + ".json"))
-    removed += forget_reasoning(os.path.join(person_folder, "preferences", "reasoning.json"), plan.own_agents)
-    removed += _delete_file(path_of(person_folder, this_app))
+        if reached("approvals", safe + ".json"):
+            removed += _delete_file(os.path.join(person_folder, "approvals", safe + ".json"))
+    if reached("preferences", "reasoning.json"):
+        removed += forget_reasoning(os.path.join(person_folder, "preferences", "reasoning.json"), plan.own_agents)
+    record = path_of(person_folder, this_app)
+    if reached(os.path.basename(os.path.dirname(record)), os.path.basename(record)):
+        removed += _delete_file(record)
     approvals = os.path.join(person_folder, "approvals")
-    if os.path.isdir(approvals) and not any(name.endswith(".json") for name in os.listdir(approvals)):
+    if (
+        reached("approvals", FileApprovalStore.SEAL_KEY_NAME)
+        and os.path.isdir(approvals)
+        and not any(name.endswith(".json") for name in os.listdir(approvals))
+    ):
         removed += _delete_file(os.path.join(approvals, FileApprovalStore.SEAL_KEY_NAME))
-    return removed, left
+    return removed, left + len(linked)
 
 
 def agents_with_data(person_folder: str) -> list[str]:

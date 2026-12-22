@@ -12,7 +12,7 @@ import ntpath
 import os
 import posixpath
 import re
-import shutil
+import stat
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -409,17 +409,67 @@ def legacy_user_segment(user_id: str) -> str:
     return safe_name(user_id)
 
 
+_REPARSE_POINT: Final = 0x400
+"""FILE_ATTRIBUTE_REPARSE_POINT: a junction, a symbolic link or another reparse point on Windows."""
+
+
 def delete_under_data(folder: str | os.PathLike[str]) -> bool:
     """Deletes a folder with all it holds, if it exists; True when it did. Only a folder strictly below `data_root()` is
-    deleted -- anything else, the root itself included, is refused (`ValueError`). .NET: `DeleteUnderData` (internal)."""
+    deleted -- anything else, the root itself included, is refused (`ValueError`). Each folder is listed exactly and no link is
+    ever followed: a symbolic link or, on Windows, any reparse point (a junction too) goes as itself, never what it leads to.
+    So is `folder` when it is one (OWASP ASVS 5.0 V5.3.2). .NET: `DeleteUnderData` (internal)."""
     full = os.path.abspath(folder)
     root = os.path.abspath(data_root())
     if not _is_within(root, full) or _same(root.rstrip(os.sep), full.rstrip(os.sep)):
         raise ValueError(f"Only a folder below the data root ({root}) can be deleted.")
+    if _is_link(full):
+        if not os.path.isdir(full):
+            return False  # a link to a file, or to nothing: not a folder of the person's
+        _remove_link(full)
+        return True
     if not os.path.isdir(full):
         return False
-    shutil.rmtree(full)
+    _remove_tree(full)
     return True
+
+
+def _is_link(path: str) -> bool:
+    """A symbolic link, or on Windows any reparse point (a junction too); False when there is nothing there."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(status.st_mode) or bool(getattr(status, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def _remove_link(path: str) -> None:
+    """Removes a link itself: on Windows `RemoveDirectory` takes a junction or a link to a folder, not what it leads to;
+    elsewhere unlink does."""
+    if sys.platform == "win32" and os.path.isdir(path):
+        os.rmdir(path)
+    else:
+        os.remove(path)
+
+
+def _remove_tree(folder: str) -> None:
+    """Removes `folder` and all below it, deepest first, without recursion: each folder is listed exactly (`os.scandir`), a
+    link in it goes as itself, a folder in it is listed in turn, and the rest are files. Raises `OSError` for what cannot go."""
+    pending: list[tuple[str, bool]] = [(folder, False)]
+    while pending:
+        current, listed = pending.pop()
+        if listed:
+            os.rmdir(current)
+            continue
+        pending.append((current, True))
+        with os.scandir(current) as scanned:
+            entries = [entry.path for entry in scanned]
+        for path in entries:
+            if _is_link(path):
+                _remove_link(path)
+            elif os.path.isdir(path):
+                pending.append((path, False))
+            else:
+                os.remove(path)
 
 
 def _fold(path: str) -> str:

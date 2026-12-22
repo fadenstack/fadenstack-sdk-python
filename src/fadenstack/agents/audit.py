@@ -971,6 +971,11 @@ class FileAuditLog:
         self._logger = logger
         self._gate = asyncio.Lock()
 
+    @property
+    def root(self) -> str:
+        """Internal. The folder the log keeps its files in: an export reads it only when no link leads there. .NET: `Root`."""
+        return self._root
+
     async def append(self, record: AuditRecord) -> AuditEntry:
         async with self._gate:
             return await asyncio.to_thread(self._append, record)

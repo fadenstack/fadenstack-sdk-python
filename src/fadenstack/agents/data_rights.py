@@ -47,6 +47,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import stat
 import time
 import zipfile
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
@@ -56,9 +57,10 @@ from typing import IO, Final, cast
 
 from fadenstack.agents import chat_removals
 from fadenstack.agents import person_folders as person_folders_of
-from fadenstack.agents.approval_store import ApprovalStore, StoredApproval
-from fadenstack.agents.audit import AuditExportFormat, AuditLog, AuditVerification, audit_iso
+from fadenstack.agents.approval_store import ApprovalStore, FileApprovalStore, StoredApproval
+from fadenstack.agents.audit import AuditExportFormat, AuditLog, AuditVerification, FileAuditLog, audit_iso
 from fadenstack.agents.file_log import FileLog
+from fadenstack.agents.file_session_store import FileSessionStore
 from fadenstack.agents.log import AgentLog
 from fadenstack.agents.my_data import (
     DataScope,
@@ -603,20 +605,65 @@ class _Zip:
         self._zip.close()  # writes the directory; the destination stays open
 
 
+_REPARSE_POINT: Final = 0x400
+"""FILE_ATTRIBUTE_REPARSE_POINT: a junction, a symbolic link or another reparse point on Windows."""
+
+
 def _is_reparse(path: str) -> bool:
     attributes: int = getattr(os.lstat(path), "st_file_attributes", 0)
     return os.path.islink(path) or bool(attributes & 0x400)
+
+
+def _same_path(a: str, b: str) -> bool:
+    """Whether two paths name the same place, as written (no link is resolved)."""
+    return os.path.normcase(os.path.abspath(a)).rstrip("\\/") == os.path.normcase(os.path.abspath(b)).rstrip("\\/")
 
 
 def _relative(path: str, root: str) -> str:
     return os.path.relpath(path, root).replace(os.sep, "/")
 
 
-def _files_below(root: str) -> list[str]:
-    """Every file below `root`, in the order of their paths (as .NET's `OrderBy(p, Ordinal)`)."""
-    found: list[str] = []
-    for folder, _, names in os.walk(root):
-        found.extend(os.path.join(folder, name) for name in names)
+def _look(path: str) -> str | None:
+    """What an entry is: `link`, `folder` or `file`; None when it is gone (a write's temporary file). One that cannot be looked
+    at counts as a link: it is left out."""
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "link"
+    if stat.S_ISLNK(status.st_mode) or getattr(status, "st_file_attributes", 0) & _REPARSE_POINT:
+        return "link"
+    return "folder" if stat.S_ISDIR(status.st_mode) else "file"
+
+
+def _entries_below(root: str, person_root: str, left: list[str]) -> list[tuple[str, bool]]:
+    """The files in `root` and the folders below it, listed exactly, each with whether it is a link, in the order of their paths
+    (as .NET's `OrderBy(p, Ordinal)`). A link, to a file or a folder, is given as itself and never followed: it could lead to
+    another person's data or anywhere on the disk (OWASP ASVS 5.0 V5.3.2). A folder that cannot be listed goes into `left`, by its
+    path from `person_root`; what went meanwhile is not there. .NET: `EntriesBelow`."""
+    found: list[tuple[str, bool]] = []
+    folders = [root]
+    while folders:
+        current = folders.pop()
+        try:
+            with os.scandir(current) as scanned:
+                names = [entry.path for entry in scanned]
+        except FileNotFoundError:
+            continue  # removed meanwhile
+        except OSError:
+            where = _relative(current, person_root) if len(current) > len(person_root) else "."
+            if where not in left:
+                left.append(where)
+            continue
+        for path in names:
+            kind = _look(path)
+            if kind == "link":
+                found.append((path, True))
+            elif kind == "folder":
+                folders.append(path)
+            elif kind == "file":
+                found.append((path, False))
     return sorted(found)
 
 
@@ -651,19 +698,24 @@ class _PersonsFiles:
         self.kinds.discard(top)  # named by its own line in the README, not as one of the SDK's kinds
         self.exported_app_folders[top.lower()] = top
 
+    def leave(self, relative: str) -> None:
+        """Names what stays on the device, once."""
+        if relative not in self.left:
+            self.left.append(relative)
+
     def add_app_folder_files(self, zip_: _Zip, person_folder: str, name: str) -> None:
         root = os.path.join(person_folder, name)
         if not os.path.isdir(root) or _is_reparse(root):
             return
         full = os.path.abspath(person_folder).rstrip("/" + os.sep)
-        for file in _files_below(root):
-            self.add_app_file(zip_, file, _relative(os.path.abspath(file), full), name)
+        for file, _ in _entries_below(os.path.join(full, name), full, self.left):
+            self.add_app_file(zip_, file, _relative(file, full), name)  # a link is left out there
 
     def add_folder(self, zip_: _Zip, folder: str) -> None:
         if not os.path.isdir(folder):
             return
         root = os.path.abspath(folder).rstrip("/" + os.sep)
-        for path in _files_below(root):
+        for path, is_link in _entries_below(root, root, self.left):
             relative = _relative(path, root)
             top = relative.split("/")[0]
             if "/" in relative and top.lower() in self._exported:
@@ -671,6 +723,9 @@ class _PersonsFiles:
                 continue
             if "/" in relative and top.lower() in self._app_folders:
                 self.app_folders[top.lower()] = top  # an app's own folder (a browser profile with sign-ins): never exported
+                continue
+            if is_link:
+                self.leave(relative)  # never followed: it could lead to another person's data
                 continue
             kind = _kind_of(relative)
             if kind == _COPY:
@@ -819,6 +874,34 @@ def _approvals_json(listed: Sequence[StoredApproval]) -> str:
     return dotnet_json(wire, indented=True)
 
 
+def _root_of(store: object) -> str | None:
+    """The folder of one of the SDK's file stores; None for a store of the host's own."""
+    return store.root if isinstance(store, FileSessionStore | FileApprovalStore | FileAuditLog) else None
+
+
+class _Reach:
+    """Whether the SDK's own stores are reached below the person's folder: never through a link there, which could lead to
+    another person's data (OWASP ASVS 5.0 V5.3.2). A folder the host chose for a store is the host's. A person's folder that
+    is a link itself is not read at all. .NET: `Reached` in `DataExport.WriteAsync`."""
+
+    def __init__(self, files: _PersonsFiles, person_folder: str | None) -> None:
+        self._files = files
+        self._home = person_folder if person_folder is not None else paths.data_root()
+        self.elsewhere = person_folder is not None and person_folders_of.is_link(person_folder)
+        """The person's folder is a link: nothing of it is read."""
+        if self.elsewhere:
+            files.leave("(your whole folder)")
+
+    def __call__(self, root: str | None, *parts: str) -> bool:
+        """Whether the store at `root` may be read at `parts` below the person's folder (a link there is named in the README)."""
+        if root is None or not _same_path(root, os.path.join(self._home, parts[0])):
+            return True
+        if not self.elsewhere and (link := person_folders_of.link_on(self._home, *parts)) is not None:
+            self._files.leave(link)
+            return False
+        return not self.elsewhere
+
+
 async def write_export(
     destination: IO[bytes],
     sessions: SessionStore,
@@ -849,8 +932,16 @@ async def write_export(
         session_agents = await agents_of(sessions)
         approval_agents = await agents_of(approvals)
         session_count = approval_count = unreadable = 0
+        files = _PersonsFiles(app_folders, exported_folders)
+        reached = _Reach(files, person_folder)
+        if reached.elsewhere:
+            person_folder = shared_preferences = None
+        session_agents = [a for a in session_agents if reached(_root_of(sessions), "sessions", a)]
+        approval_agents = [a for a in approval_agents if reached(_root_of(approvals), "approvals", a + ".json")]
         for agent in session_agents:
             for info in await sessions.list(agent):
+                if not reached(_root_of(sessions), "sessions", agent, paths.safe_name(info.id) + ".jsonl"):
+                    continue
                 try:
                     entries = await sessions.read(agent, info.id)
                     zip_.add_text(f"sessions/{agent}/{paths.safe_name(info.id)}.json", _entries_json(entries))
@@ -862,7 +953,6 @@ async def write_export(
             if listed:
                 zip_.add_text(f"approvals/{agent}.json", _approvals_json(listed))
                 approval_count += len(listed)
-        files = _PersonsFiles(app_folders, exported_folders)
 
         def person_files() -> None:
             if person_folder is not None and only is not None and scope is not None:
@@ -880,7 +970,7 @@ async def write_export(
         # verification on top.
         audit_entries: int | None = None
         audit_intact = True
-        if audit is not None and only is None:
+        if audit is not None and only is None and reached(_root_of(audit), "audit", FileAuditLog.FILE_NAME):
             csv = await audit.export(AuditExportFormat.CSV)
             verification = await audit.verify()
             audit_entries, audit_intact = verification.entries, verification.intact

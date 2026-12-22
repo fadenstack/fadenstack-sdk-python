@@ -26,7 +26,7 @@ from typing import Final, NamedTuple
 from fadenstack.agents import chat_removals
 from fadenstack.client.storage import paths
 
-__all__ = ["MAX_NAMES", "Removal", "check", "is_valid", "remove", "remove_whole", "valid"]
+__all__ = ["MAX_NAMES", "Removal", "check", "is_link", "is_valid", "link_on", "remove", "remove_whole", "valid"]
 
 MAX_NAMES: Final = 16
 """The most names one app declares."""
@@ -125,11 +125,14 @@ def remove(person_folder: str, names: Iterable[str]) -> Removal:
 
 def remove_whole(person_folder: str, app_folders: Iterable[str]) -> Removal:
     """Removes the whole of `person_folder`, the app folders in it first, each on its own: when one of them cannot go, everything
-    else still goes and the folder itself stays with what is left in it. `removed` is 1 when the folder went, else 0. .NET:
-    `RemoveWhole`."""
+    else still goes and the folder itself stays with what is left in it. `removed` is 1 when the folder went, else 0. A
+    person's folder that is a link goes as the link; what it leads to stays and is counted as left. .NET: `RemoveWhole`."""
     if not os.path.isdir(person_folder):
         return Removal(0, 0)
     chat_removals.removing(person_folder, None)
+    if _is_link(person_folder):
+        _remove_link(person_folder)  # what it leads to stays, and is said to (OWASP ASVS 5.0 V5.3.2)
+        return Removal(0, 1)
     names = valid(app_folders)
     left = remove(person_folder, names).left
     if left == 0:
@@ -146,6 +149,23 @@ def remove_whole(person_folder: str, app_folders: Iterable[str]) -> Removal:
         else:
             paths.delete_under_data(entry)
     return Removal(0, left)
+
+
+def is_link(path: str) -> bool:
+    """Whether `path` is a link itself, not what it leads to: a symbolic link, or on Windows any reparse point (a junction too).
+    False when there is nothing there. .NET: `IsLink`."""
+    return _is_link(path)
+
+
+def link_on(person_folder: str, *parts: str) -> str | None:
+    """The first of `parts` below `person_folder` that is a link (`a/b`, from the person's folder); None when no step is one.
+    .NET: `LinkOn`."""
+    path = person_folder
+    for i, part in enumerate(parts):
+        path = os.path.join(path, part)
+        if _is_link(path):
+            return "/".join(parts[: i + 1])
+    return None
 
 
 def _is_link(path: str) -> bool:

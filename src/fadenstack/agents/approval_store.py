@@ -193,6 +193,11 @@ class FileApprovalStore:
         self._lock = asyncio.Lock()
         self._seal_key: bytes | None = None
 
+    @property
+    def root(self) -> str:
+        """Internal. The folder the store keeps its files in: an export reads it only when no link leads there. .NET: `Root`."""
+        return self._root
+
     async def list(self, agent: str) -> list[StoredApproval]:
         async with self._lock:
             return await self._read(agent, for_write=False)
