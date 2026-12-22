@@ -18,7 +18,13 @@ import httpx2
 
 from fadenstack.client.errors import FadenstackUnreachableError, host_transport_error, is_network_failure
 from fadenstack.client.http.error_reader import to_api_error
-from fadenstack.client.http.transport import open_http_client, redirect_error, require_secure_url
+from fadenstack.client.http.transport import (
+    BodyTooLargeError,
+    open_http_client,
+    redirect_error,
+    require_secure_url,
+    send_capped,
+)
 
 __all__ = ["AgentDefinition", "CreatedAgent", "create_agent", "list_models"]
 
@@ -83,7 +89,9 @@ async def _send(
     """One request with the app's transport (or httpx2's own), redirects refused, the answer read whole."""
     try:
         async with open_http_client(transport) as client:
-            response = await client.request(method, url, headers=headers, content=content)
+            response, answer = await send_capped(client, method, url, headers=headers, content=content)
+    except BodyTooLargeError:
+        raise
     except Exception as error:
         if not is_network_failure(error):
             raise host_transport_error(error) from error
@@ -91,7 +99,7 @@ async def _send(
     redirected = redirect_error(response, url)
     if redirected is not None:
         raise redirected
-    text = response.content.decode("utf-8", errors="replace")
+    text = answer.decode("utf-8", errors="replace")
     if not response.is_success:
         raise to_api_error(response, text)
     return response, text

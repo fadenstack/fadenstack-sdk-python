@@ -67,6 +67,7 @@ from fadenstack.agents.tools import AgentTool, ToolCallContext, define_tool
 from fadenstack.agents.untrusted_content import fence_text
 from fadenstack.agents.user_data import STANDALONE_PRINCIPAL, StorePrincipal, user_store_name
 from fadenstack.client import JsonSchema, ToolClass
+from fadenstack.client.http.transport import BodyTooLargeError, send_capped
 from fadenstack.client.logging import FadenstackLogger, write_log
 from fadenstack.client.resources.agent_setup import js_string
 from fadenstack.client.storage import paths
@@ -552,7 +553,7 @@ class WebSearchModule:
                 limit,
                 httpx2.AsyncClient(transport=self._options.transport, follow_redirects=False, timeout=None) as http,
             ):
-                response = await http.get(url, headers=headers)
+                response, answer = await send_capped(http, "GET", url, headers=headers)
                 # Brave's key goes to Brave only: a redirect is refused, never followed, since the key header would go on to
                 # wherever it points, another host too. OWASP ASVS 5.0 V12, as the client's `redirect_error`. A SearXNG request
                 # carries no key. The Location is never logged.
@@ -564,7 +565,7 @@ class WebSearchModule:
                         logger, AgentLog.WEB_SEARCH_FAILED, {"Provider": provider, "Kind": f"status_{response.status_code}"}
                     )
                     return f"The search provider answered {response.status_code}; no results."
-                body: object = json.loads(response.content.decode("utf-8-sig"))
+                body: object = json.loads(answer.decode("utf-8-sig"))
             found = (_brave_results(body) if provider == "brave" else _searxng_results(body))[:count]
             write_log(
                 logger,
@@ -578,6 +579,9 @@ class WebSearchModule:
                 return "The search provider could not be reached; no results."
             write_log(logger, AgentLog.WEB_SEARCH_FAILED, {"Provider": provider, "Kind": "timeout"})
             return f"The search provider did not answer in time ({math.ceil(timeout.total_seconds())} s); no results."
+        except BodyTooLargeError:
+            write_log(logger, AgentLog.WEB_SEARCH_FAILED, {"Provider": provider, "Kind": "too_large"})
+            return "The search provider's answer was larger than the SDK accepts; no results."
         except (json.JSONDecodeError, UnicodeDecodeError):  # JSON that is not JSON, or text that is not UTF-8
             write_log(logger, AgentLog.WEB_SEARCH_FAILED, {"Provider": provider, "Kind": "unreadable"})
             return "The search provider's answer could not be read; no results."

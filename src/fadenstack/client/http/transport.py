@@ -44,6 +44,7 @@ __all__ = [
     "BYPASS_SUPPORTS",
     "CLIENT_SUPPORTS_HEADER",
     "NO_BODY",
+    "SERVER_MAX_BODY_BYTES",
     "FadenstackTransport",
     "RequestSpec",
     "absolute_url",
@@ -53,9 +54,17 @@ __all__ = [
     "is_step_up_challenge",
     "json_request",
     "open_http_client",
+    "read_capped",
     "redirect_error",
     "require_secure_url",
+    "send_capped",
 ]
+
+# The longest answer body from the Fadenstack server read whole (not streamed), in bytes as they arrive (after any transfer
+# decompression). TypeScript: `SERVER_MAX_BODY_BYTES`. .NET: `BoundedBody.MaxBytes`.
+SERVER_MAX_BODY_BYTES: Final = 32 * 1024 * 1024
+
+_BODY_TOO_LARGE: Final = "The server's answer was larger than the SDK accepts."
 
 CLIENT_SUPPORTS_HEADER: Final = "X-Faden-Client-Supports"
 """The header a client announces what it can do beyond the agent API it was written for."""
@@ -121,6 +130,48 @@ async def open_http_client(transport: httpx2.AsyncBaseTransport | None) -> Async
         yield client
     finally:
         await client.aclose()
+
+
+class BodyTooLargeError(FadenstackError):
+    """A body past the limit. Still a plain `FadenstackError` to a caller; the class lets an inner `except` pass it on."""
+
+    def __init__(self) -> None:
+        super().__init__(_BODY_TOO_LARGE)
+
+
+async def read_capped(response: httpx2.Response, max_bytes: int = SERVER_MAX_BODY_BYTES) -> bytes:
+    """The body of an answer whose headers are in (sent with `stream=True`), at most `max_bytes` long. A declared
+    `Content-Length` over the limit fails before a byte is read; otherwise the bytes are counted while reading, and the body is
+    dropped as soon as the limit is passed: it raises a `FadenstackError`, and the caller closes the answer (`aclose`)."""
+    declared = response.headers.get("content-length", "").strip()
+    if declared.isascii() and declared.isdigit() and int(declared) > max_bytes:
+        raise BodyTooLargeError
+    received = bytearray()
+    async for chunk in response.aiter_bytes():
+        received.extend(chunk)
+        if len(received) > max_bytes:
+            raise BodyTooLargeError
+    return bytes(received)
+
+
+async def send_capped(
+    client: httpx2.AsyncClient,
+    method: str,
+    url: httpx2.URL | str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    content: str | None = None,
+    max_bytes: int = SERVER_MAX_BODY_BYTES,
+) -> tuple[httpx2.Response, bytes]:
+    """One request whose whole answer is read, within `max_bytes` (`read_capped`); the answer is closed. Not in TypeScript,
+    where each caller reads the body with `readBodyText`."""
+    request = client.build_request(method, url, headers=headers, content=content)
+    response = await client.send(request, stream=True)
+    try:
+        body = await read_capped(response, max_bytes)
+    finally:
+        await response.aclose()
+    return response, body
 
 
 def form_body(fields: Mapping[str, str]) -> str:
@@ -252,14 +303,14 @@ class FadenstackTransport:
             async with limit:
                 response = await self._send(build)
                 try:
-                    await response.aread()
+                    body = await read_capped(response)
                 finally:
                     await response.aclose()
         except TimeoutError:
             if limit.expired():
                 raise self._timed_out() from None
             raise
-        return response, response.content.decode("utf-8", errors="replace")
+        return response, body.decode("utf-8", errors="replace")
 
     async def open(self, build: Callable[[], RequestSpec]) -> httpx2.Response:
         """Like `request`, but returns once the headers are in: the body is a stream the caller reads (and closes with

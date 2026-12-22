@@ -36,7 +36,13 @@ from fadenstack.client.errors import (
     is_network_failure,
 )
 from fadenstack.client.http.error_reader import retry_after, to_api_error
-from fadenstack.client.http.transport import open_http_client, redirect_error, require_secure_url
+from fadenstack.client.http.transport import (
+    BodyTooLargeError,
+    open_http_client,
+    redirect_error,
+    require_secure_url,
+    send_capped,
+)
 from fadenstack.client.logging import ClientLog, FadenstackLogger, write_log
 
 __all__ = [
@@ -668,11 +674,15 @@ class AgentPairing:
             async with asyncio.timeout(_REQUEST_TIMEOUT.total_seconds()):
                 try:
                     async with open_http_client(self._transport) as client:
-                        response = await client.post(
+                        response, answer = await send_capped(
+                            client,
+                            "POST",
                             url,
                             headers={"content-type": "application/json", "accept": "application/json"},
                             content=json.dumps(body, separators=(",", ":")),
                         )
+                except BodyTooLargeError:
+                    raise
                 except Exception as error:
                     # The message of a network error can carry the address; the caller sees it, a log would not.
                     if not is_network_failure(error):
@@ -684,7 +694,7 @@ class AgentPairing:
         redirected = redirect_error(response, url)
         if redirected is not None:
             raise redirected  # the pairing code is not sent on
-        return response, response.content.decode("utf-8", errors="replace")
+        return response, answer.decode("utf-8", errors="replace")
 
     def _page(self, address: object) -> httpx2.URL:
         """A page the server names, on the server's own origin and nowhere else (the address may be relative)."""

@@ -195,6 +195,7 @@ from fadenstack.client.http.error_reader import (
     to_api_error,
 )
 from fadenstack.client.http.transport import (
+    SERVER_MAX_BODY_BYTES,
     FadenstackTransport,
     RequestSpec,
     json_request,
@@ -371,6 +372,7 @@ __all__ = [
     "SDK_LANGUAGE",
     "SDK_VERSION",
     "SERVER_CHECK_TIMEOUT",
+    "SERVER_MAX_BODY_BYTES",
     "SHA256_PATTERN",
     "SSE_ENDPOINT_LIMITS",
     "SSE_GATEWAY_LIMITS",

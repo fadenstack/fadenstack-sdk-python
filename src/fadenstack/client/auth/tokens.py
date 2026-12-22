@@ -29,7 +29,15 @@ from fadenstack.client.errors import (
     is_network_failure,
 )
 from fadenstack.client.http.error_reader import to_api_error
-from fadenstack.client.http.transport import absolute_url, form_body, open_http_client, redirect_error, require_secure_url
+from fadenstack.client.http.transport import (
+    BodyTooLargeError,
+    absolute_url,
+    form_body,
+    open_http_client,
+    redirect_error,
+    require_secure_url,
+    send_capped,
+)
 from fadenstack.client.logging import ClientLog, FadenstackLogger, write_log
 
 __all__ = [
@@ -352,7 +360,9 @@ class AgentTokenProvider:
         """Whether the server confirmed (any 2xx); a failure of any kind is not an error here."""
         try:
             async with asyncio.timeout(_REVOKE_TIMEOUT.total_seconds()), open_http_client(self._transport) as client:
-                response = await client.post(
+                response, _ = await send_capped(
+                    client,
+                    "POST",
                     self._api_url.join("api/agent-tokens/revoke"),
                     headers={"content-type": "application/json", "accept": "application/json"},
                     content=json.dumps({"refresh_token": refresh_token}, separators=(",", ":")),
@@ -470,7 +480,11 @@ class AgentTokenProvider:
         async with asyncio.timeout(limit.total_seconds() if limit is not None else None):
             try:
                 async with open_http_client(self._transport) as client:
-                    response = await client.post(url, headers=headers, content=json.dumps(body, separators=(",", ":")))
+                    response, answer = await send_capped(
+                        client, "POST", url, headers=headers, content=json.dumps(body, separators=(",", ":"))
+                    )
+            except BodyTooLargeError:
+                raise
             except Exception as error:
                 if not is_network_failure(error):
                     raise host_transport_error(error) from error
@@ -478,7 +492,7 @@ class AgentTokenProvider:
         redirected = redirect_error(response, url)
         if redirected is not None:
             raise redirected
-        text = response.content.decode("utf-8", errors="replace")
+        text = answer.decode("utf-8", errors="replace")
         if not response.is_success:
             raise to_api_error(response, text)
         return read_token_set(cast("Mapping[str, object]", json.loads(text)), self._now(), self.agent)
@@ -501,11 +515,15 @@ async def login_with_password(
     # does this port: cancel the task to give up sooner.
     try:
         async with open_http_client(transport) as client:
-            response = await client.post(
+            response, answer = await send_capped(
+                client,
+                "POST",
                 url,
                 headers={"content-type": "application/x-www-form-urlencoded", "accept": "application/json"},
                 content=form_body({"username": email, "password": password}),
             )
+    except BodyTooLargeError:
+        raise
     except Exception as error:
         if not is_network_failure(error):
             raise host_transport_error(error) from error
@@ -513,7 +531,7 @@ async def login_with_password(
     redirected = redirect_error(response, url)
     if redirected is not None:
         raise redirected
-    text = response.content.decode("utf-8", errors="replace")
+    text = answer.decode("utf-8", errors="replace")
     if not response.is_success:
         if response.status_code == 400 and "LOGIN_BAD_CREDENTIALS" in text:
             raise FadenstackBadCredentialsError

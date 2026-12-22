@@ -41,7 +41,7 @@ from fadenstack.client.endpoints.endpoint_text import clean_endpoint_text, safe_
 from fadenstack.client.errors import FadenstackStreamError
 from fadenstack.client.governance import GovernanceNotice, is_refusal, read_notice
 from fadenstack.client.http.error_reader import parse_error, to_api_error
-from fadenstack.client.http.transport import FadenstackTransport, RequestSpec, encode_uri_component
+from fadenstack.client.http.transport import FadenstackTransport, RequestSpec, encode_uri_component, read_capped
 from fadenstack.client.logging import ClientLog, FadenstackLogger, write_log
 from fadenstack.client.provenance.receipts import (
     RECEIPT_EVENT,
@@ -118,7 +118,7 @@ class FadenstackChatClient:
         response = await self._transport.open(lambda: self._build(body, opts))
         try:
             if not response.is_success:
-                text = (await response.aread()).decode("utf-8", errors="replace")
+                text = (await read_capped(response)).decode("utf-8", errors="replace")
                 refused = _refusal(response, text)
                 if refused is None:
                     raise to_api_error(response, text)

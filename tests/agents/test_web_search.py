@@ -464,6 +464,14 @@ async def test_says_so_when_the_provider_cannot_be_reached_or_its_answer_cannot_
     assert [line.fields["Kind"] for line in logs.lines] == ["unreachable", "unreadable"]
 
 
+async def test_gives_up_on_a_provider_answer_over_32_mib_and_says_so() -> None:
+    logs = Entries()
+    big = Providers(lambda _request: httpx2.Response(200, headers={"content-length": str(40 * 1024 * 1024)}, content=b"{}"))
+    tool = await tool_of(web_search_module(WebSearchOptions(store=await searx_store(), transport=big.transport, logger=logs)))
+    assert await search(tool, "x") == "The search provider's answer was larger than the SDK accepts; no results."
+    assert [line.fields["Kind"] for line in logs.lines] == ["too_large"]
+
+
 @pytest.mark.parametrize(
     "status",
     [302, 308],

@@ -20,7 +20,13 @@ from fadenstack.client.errors import (
     host_transport_error,
     is_network_failure,
 )
-from fadenstack.client.http.transport import open_http_client, redirect_error, require_secure_url
+from fadenstack.client.http.transport import (
+    BodyTooLargeError,
+    open_http_client,
+    redirect_error,
+    require_secure_url,
+    send_capped,
+)
 
 __all__ = ["SERVER_CHECK_TIMEOUT", "check_server"]
 
@@ -54,8 +60,10 @@ async def check_server(
         async with limit:
             try:
                 async with open_http_client(transport) as client:
-                    response = await client.get(url, headers={"accept": "application/json"})
-                text = response.content.decode("utf-8", errors="replace")
+                    response, answer = await send_capped(client, "GET", url, headers={"accept": "application/json"})
+                text = answer.decode("utf-8", errors="replace")
+            except BodyTooLargeError:
+                raise
             except Exception as error:
                 if not is_network_failure(error):
                     raise host_transport_error(error) from error
