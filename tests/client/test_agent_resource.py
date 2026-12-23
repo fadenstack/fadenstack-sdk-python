@@ -12,7 +12,7 @@ import httpx2
 import pytest
 
 from fadenstack.client.client import FadenstackClient
-from fadenstack.client.errors import FadenstackApiError
+from fadenstack.client.errors import FadenstackApiError, FadenstackError
 from fadenstack.client.models import (
     ApprovalDecidedEvent,
     ApprovalDecision,
@@ -129,6 +129,46 @@ async def test_offers_no_skills_on_a_server_without_them_or_one_too_old_for_the_
     assert old_client.agent is not None
     listed = await old_client.agent.list_skills()
     assert (listed.available, listed.skills) == (False, [])
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"", "The server sent no answer to GET /v1/agents/excel/profile."),
+        (b"null", "The server sent no answer to GET /v1/agents/excel/profile."),
+        (b"[]", "The server's answer to GET /v1/agents/excel/profile is not a profile."),
+        (b'"excel"', "The server's answer to GET /v1/agents/excel/profile is not a profile."),
+    ],
+)
+async def test_an_empty_profile_answer_is_the_servers_error_never_a_blank_profile(body: bytes, expected: str) -> None:
+    gateway = FakeGateway(agents=[FakeAgent(slug="excel")])
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/profile"):
+            return httpx2.Response(200, content=body, headers={"content-type": "application/json"})
+        return await gateway.handle(request)
+
+    c, tokens = FadenstackClient.for_agent(server_url=gateway.server_url, agent="excel", transport=httpx2.MockTransport(handler))
+    await tokens.sign_in(await login(gateway))
+    assert c.agent is not None
+    with pytest.raises(FadenstackError) as raised:
+        await c.agent.get_profile()
+    assert str(raised.value) == expected
+    assert not isinstance(raised.value, FadenstackApiError)
+
+
+async def test_an_empty_profile_object_still_reads() -> None:
+    gateway = FakeGateway(agents=[FakeAgent(slug="excel")])
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/profile"):
+            return json_response(200, {})
+        return await gateway.handle(request)
+
+    c, tokens = FadenstackClient.for_agent(server_url=gateway.server_url, agent="excel", transport=httpx2.MockTransport(handler))
+    await tokens.sign_in(await login(gateway))
+    assert c.agent is not None
+    assert (await c.agent.get_profile()).slug == ""
 
 
 async def test_keeps_the_users_language_for_all_their_clients_and_forgets_it() -> None:

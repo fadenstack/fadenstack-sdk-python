@@ -37,6 +37,7 @@ from fadenstack.client.grants import (
     to_wire_grant,
 )
 from fadenstack.client.http.error_reader import to_api_error
+from fadenstack.client.http.route_template import route_template
 from fadenstack.client.http.transport import FadenstackTransport, RequestSpec, absolute_url, encode_uri_component, json_request
 from fadenstack.client.manifest import AppManifest, to_wire_manifest
 from fadenstack.client.models import (
@@ -196,8 +197,17 @@ class AgentResource:
         return self._transport.gateway(f"v1/agents/{encode_uri_component(self.agent)}/{rest}")
 
     async def get_profile(self) -> AgentProfile:
-        """The agent's current version: model, tool contract, local MCP mode, tool modes; never its instructions."""
-        return to_agent_profile(await self._transport.get(self._route("profile")), self._server())
+        """The agent's current version: model, tool contract, local MCP mode, tool modes; never its instructions.
+
+        An empty answer or JSON null is the server's error, named by its route, never a blank profile (0.3.4). .NET: the same.
+        """
+        url = self._route("profile")
+        answer = await self._transport.get(url)
+        if answer is None:
+            raise FadenstackError(f"The server sent no answer to GET {route_template(url)}.")
+        if not isinstance(answer, Mapping):
+            raise FadenstackError(f"The server's answer to GET {route_template(url)} is not a profile.")
+        return to_agent_profile(answer, self._server())
 
     async def list_tools(self) -> list[AgentToolInfo] | None:
         """The tools of the organisation's MCP servers for the signed-in user and this agent, each with whether it is allowed
