@@ -1160,7 +1160,17 @@ def _readme_kinds(files: _PersonsFiles) -> list[str]:
                 "policies.json: the last marking rule each server gave, by server address and agent."
             )
         elif kind == person_folders.OWNER_RECORD_NAME:
-            lines.append("- owner.sha256: the SHA-256 of your user id. The SDK checks it so that no other id opens your folder.")
+            lines.append(
+                os.linesep.join(
+                    (
+                        "- owner.sha256: the SHA-256 of the id whose folder this is: s.<server key>.<your user id> for a server's"
+                        " folder, your",
+                        "  user id for an earlier folder kept in place, the word standalone for your own AI. The SDK checks it so"
+                        " that no other",
+                        "  id opens your folder.",
+                    )
+                )
+            )
         elif kind == person_folders.NOTICE_PARTS[0]:
             lines.append(
                 os.linesep.join(

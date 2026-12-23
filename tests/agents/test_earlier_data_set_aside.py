@@ -221,7 +221,11 @@ async def test_export_carries_the_owner_record_the_flag_and_the_apps_mark_at_its
     mark = archive.getinfo(f"notices/told/{paths.safe_name('Desktop')}/earlier-data-set-aside")
     assert mark.date_time == (2026, 12, 22, 18, 30, 0)
     readme = archive.read("README.txt").decode("utf-8")
-    assert "- owner.sha256: the SHA-256 of your user id." in readme
+    assert (
+        "- owner.sha256: the SHA-256 of the id whose folder this is: s.<server key>.<your user id> for a server's folder"
+        in readme
+    )
+    assert "  user id for an earlier folder kept in place, the word standalone for your own AI." in readme
     assert "notices/told/<app>/<notice>: that app showed you that notice" in readme
     assert "not known to this version" not in readme
 
