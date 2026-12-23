@@ -46,6 +46,10 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 path = "src/fadenstack/_version.py"
 
+[tool.uv]
+# The version lives in _version.py: a change there rebuilds the installed project, so its metadata never keeps the old version.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/fadenstack/_version.py" }]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/fadenstack"]
 
