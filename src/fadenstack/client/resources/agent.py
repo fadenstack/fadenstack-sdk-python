@@ -207,7 +207,7 @@ class AgentResource:
             raise FadenstackError(f"The server sent no answer to GET {route_template(url)}.")
         if not isinstance(answer, Mapping):
             raise FadenstackError(f"The server's answer to GET {route_template(url)} is not a profile.")
-        return to_agent_profile(answer, self._server())
+        return to_agent_profile(cast("Mapping[str, object]", answer), self._server())
 
     async def list_tools(self) -> list[AgentToolInfo] | None:
         """The tools of the organisation's MCP servers for the signed-in user and this agent, each with whether it is allowed
