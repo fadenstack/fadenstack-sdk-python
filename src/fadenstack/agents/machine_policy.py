@@ -7,7 +7,8 @@ cannot bypass it. TypeScript: `@fadenstack/agents` `machinePolicy.ts`. .NET: `Fa
 
 Fail closed: an unknown key is ignored and reported (`warnings`); an unknown value narrows, to forbidden. Where a `server` is set,
 standalone, local MCP, local skills and web search are forbidden unless the policy allows them (R3-8): an organisation that runs a
-server must not find "Use my own AI" in its users' agents.
+server must not find "Use my own AI" in its users' agents. So are they where the policy names a `server` that is not an http(s)
+address: `server` stays None, the defaults stay closed.
 
 The policy file is the .NET SDK's: a Python app and a .NET app read the same file, as an administrator wrote it for either. Where
 it lives is the app's choice (Office's `%PROGRAMDATA%\\Fadenstack\\Office\\policy.json`, the desktop's, `/etc/...` on Linux and
@@ -304,9 +305,11 @@ class MachinePolicy:
                 server = httpx2.URL(url.href)
             else:
                 warnings.append("'server' is not an http(s) address: ignored.")
-        # R3-8: with a server, what the person could add on their own is forbidden unless the policy says otherwise.
-        by_default = PolicyAccess.FORBIDDEN if server is not None else PolicyAccess.ALLOWED
-        by_default_rule = PolicyRule.FORBIDDEN if server is not None else PolicyRule.ALLOWED
+        # R3-8: with a server, what the person could add on their own is forbidden unless the policy says otherwise. A `server`
+        # that is there but cannot be read counts as one (fail closed): whoever wrote it meant a governed machine.
+        governed = server is not None or "server" in values
+        by_default = PolicyAccess.FORBIDDEN if governed else PolicyAccess.ALLOWED
+        by_default_rule = PolicyRule.FORBIDDEN if governed else PolicyRule.ALLOWED
         app, app_closed = _app_keys(values["app"], warnings) if "app" in values else ({}, False)
         return cls(
             server=server,

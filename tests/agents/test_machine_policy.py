@@ -87,6 +87,27 @@ def test_with_a_server_and_nothing_else_standalone_mcp_skills_and_search_are_for
     assert policy.locked == ("server",)
 
 
+@pytest.mark.parametrize("server", ['"fadenstack.example"', '"ftp://ai.example.test"', '""', "42", "null"])
+def test_a_server_that_cannot_be_read_keeps_standalone_mcp_skills_and_search_forbidden(server: str) -> None:
+    policy = MachinePolicy.from_json(f'{{"server":{server}}}')
+
+    assert policy.server is None
+    assert policy.standalone == PolicyAccess.FORBIDDEN
+    assert policy.mcp is PolicyRule.FORBIDDEN
+    assert policy.skills is PolicyRule.FORBIDDEN
+    assert policy.web_search == PolicyAccess.FORBIDDEN
+    assert policy.plain_http == PolicyAccess.ALLOWED
+    assert "'server' is not an http(s) address: ignored." in policy.warnings
+
+
+def test_a_server_that_cannot_be_read_leaves_what_the_policy_sets_itself() -> None:
+    policy = MachinePolicy.from_json('{"server":"fadenstack.example","standalone":"allowed","webSearch":"allowed"}')
+
+    assert policy.standalone == PolicyAccess.ALLOWED
+    assert policy.web_search == PolicyAccess.ALLOWED
+    assert policy.mcp is PolicyRule.FORBIDDEN
+
+
 def test_without_a_server_everything_stays_allowed() -> None:
     policy = MachinePolicy.from_json("{}")
 
