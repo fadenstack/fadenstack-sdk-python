@@ -22,7 +22,8 @@ before 1.0, a minor version may break the API, and this file says where it does.
 ### New
 
 - Each server's data now has its own folders: `users/s.<server key>.<user id>`, keyed by `server_url`, not `api_url`.
-  Each person's folder, the own AI's too, gets `owner.sha256`: the SHA-256 of the exact id.
+- Each person's folder gets `owner.sha256`: the SHA-256 of its id. That is `s.<server key>.<user id>`, or the user id
+  in an earlier folder still in use. The own AI's id is the word `standalone`.
 - An earlier folder `users/<user id>` stays in use when all its app records name this server. If they name only other
   servers, it is left untouched, and `earlier_data_other_address` is true.
 - Any other earlier folder is set aside unopened as `users/aside.<UTC time>.<id>`, and `earlier_data_set_aside` is true.
@@ -48,6 +49,8 @@ before 1.0, a minor version may break the API, and this file says where it does.
 - Marking switched off on the person's server (503 `provenance_off`) lets content go without a signed record, with
   the notice `provenance_off` (`marking_off`). So does an own AI whose device cannot sign, with the notice
   `provenance_unsigned` (`unsigned`).
+- A machine policy's `server` that is not an http(s) address is still ignored. Now `standalone`, `mcp`, `skills`
+  and `webSearch` are forbidden by default, as with a valid one. From 0.3.2rc1 to 0.3.3 they were allowed.
 
 ### Known limitations
 
