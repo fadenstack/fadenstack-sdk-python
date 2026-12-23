@@ -8,12 +8,9 @@ before 1.0, a minor version may break the API, and this file says where it does.
 
 ### Security fixes
 
-- **Two sign-ins could share one device folder (affects 0.3.2rc1 to 0.3.3).** On Windows and macOS, ids that
-  differed only in case or a replaced character got one folder. One person could then see another's chats,
-  approvals, skills and keys. Now each exact id has its own folder. Tell the person: see New.
-- **A server could reach the own AI's folder on Windows (affects 0.3.2rc1 to 0.3.3).** With a user id such as
-  `STANDA~1`, its agent could use or delete the own AI's data and keys. Fadenstack servers give UUIDs
-  as user ids and are not affected. If you signed in to another server, replace your own-AI keys.
+- **A sign-in's folder on the device (affects 0.3.2rc1 to 0.3.3).** The SDK now chooses each sign-in's device folder
+  from its server and its exact user id. This fixes three security flaws. An advisory with details follows. Update
+  now. Tell the person: see New.
 - **Slow text handling on crafted input (affects `fadenstack-sdk` 0.3.2rc1 to 0.3.3).** Some patterns took up to 105
   seconds on 50 KB. This hit reading marked HTML and Markdown, removing tags and trimming text. They now run in one
   pass: the worst takes about 5 seconds on 999,000 characters with Python 3.11. Update.
@@ -34,6 +31,8 @@ before 1.0, a minor version may break the API, and this file says where it does.
   the person says OK there, or until the data is gone. On OK, call `acknowledge_earlier_data_set_aside()` or `acknowledge_earlier_data_other_address()`.
 - An app record now also keeps `gateway`. It counts as this server's when its `server` or `gateway` names it.
   `provenance/policies.json` keeps each server's last marking rule; "Export my data" copies it.
+- `AnswerCopy.media_type`: a file that is not Markdown, such as a table as CSV, is saved as it is and signed by its
+  hash.
 
 ### Fixed
 
@@ -41,6 +40,14 @@ before 1.0, a minor version may break the API, and this file says where it does.
   MCP connections over HTTP are not covered.
 - An app record's `server` and `gateway` addresses are now kept without a user name, password, query or fragment.
   The export copies the cleaned record, and an earlier record is read cleaned.
+- With a server, content whose signed record cannot be made is now refused, whatever `on_missing` says. Up to 0.3.3,
+  with `record`, the default, it was placed without its signed record or label.
+- The refusal covers a tool's write (`ProvenanceRefusedError`, notice `provenance_refused`), a copy, a saved chat
+  (`MarkedCopy.refused`) and a CSV file. Handle it in your app. `on_missing` still decides the watermark, a carrier and
+  the label.
+- Marking switched off on the person's server (503 `provenance_off`) lets content go without a signed record, with
+  the notice `provenance_off` (`marking_off`). So does an own AI whose device cannot sign, with the notice
+  `provenance_unsigned` (`unsigned`).
 
 ### Known limitations
 

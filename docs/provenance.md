@@ -143,9 +143,16 @@ device.
 4. **The record.** The server signs a record of the placement, by the content's SHA-256 (normalised the way the server
    does it); for HTML and Markdown also by the SHA-256 of the text a reader sees (`text_sha256`, below), so the words
    someone copies out of the editor find the record. If it cannot (no answer within 15 seconds, or an answer that is
-   not a record), **no marker runs**, because no mark carries an id the server does not know. The content is inserted
-   as it is, the metadata layer is reported `signed-record`, `server-unavailable`, and the placement is still
-   reported. With `refuse`, content that needs metadata (or a label) is refused here.
+   not a record), the content is refused, whatever `on_missing` says. Nothing is inserted, no placement is reported,
+   and `place()` raises `ProvenanceRefusedError`. The transcript gets a `provenance.refused` entry that names the
+   missing layer (`metadata`, `signed-record`, `server-unavailable`, and the label when the content needs one). The
+   user gets a `provenance_refused` notice. Two cases are not refused. When the person's server answers 503
+   `provenance_off`, marking is switched off there. The content is then placed without a signed record, and
+   `marking_off` is set. The user gets a `provenance_off` notice, and nothing is signed or reported. Only that exact
+   answer counts. Any other fault, a 404 too, refuses the content, and so does that answer from your own backend. The
+   other case is an own AI whose device cannot sign or keep the record (an unreadable key file, a locked key, a full
+   disk). The content is then placed without one, `unsigned` is set, and the user gets a `provenance_unsigned` notice.
+   The next placement tries the key again.
 5. **Prepare, insert, attach.** The markers that fit the sink prepare the content in layer order (metadata, watermark,
    fingerprint, label), your insert puts it in, and the markers attach their marks and check what landed
    (`sink.read_back`): `verified: True` for a mark read back, `False` where the host cannot be read back.
@@ -365,10 +372,12 @@ else:
   The report and the transcript's `provenance.placed` entry name the tool `copy` and never hold the copied text.
 - **Exempt content.** Code (`AnswerCopy(code=True)`), and whatever the policy exempts, is copied as it is and recorded as
   exempt. The reason is `MarkedCopy.exempt_because`.
-- **The policy `refuse`.** A copy that cannot get a layer it needs (the HTML's mark, or the receipt's watermark) is not
-  copied: `MarkedCopy.refused`. Telling the person is your app's part. Standalone, the device signs
-  (`LocalProvenanceBackend`), so a copy works offline; governed with the server unreachable, the policy decides as it
-  does for a tool. A marking that fails on its own (not the policy) lets the copy go on as it was.
+- **Refused copies.** A copy is not copied when it cannot get its signed record, whatever the policy says. With the
+  policy `refuse`, it is also not copied when it cannot get a layer it needs (the HTML's mark, or the receipt's
+  watermark). Then `MarkedCopy.refused` is set; telling the person is your app's part. Standalone, the device signs
+  (`LocalProvenanceBackend`), so a copy works offline. Governed with the server unreachable, the copy is refused. With
+  marking switched off on the server, or an own AI that cannot sign, the copy goes without a signed record
+  (`marking_off`, `unsigned`). If the marking itself fails, `mark_copy` raises. What happens then is your app's part.
 - **Without the module** the copy is unchanged (`marked` is `False`), and `mark_copy` is a pass-through.
 - **A saved chat.** A file the app writes from a chat goes through the same pipeline with the sink `file`, which carries
   `front-matter` (`ai-generated: true`, `ai-record-id`): `AnswerCopy(text=..., file=True)`. `MarkedCopy.text` is then
@@ -521,7 +530,7 @@ names the failure `ProvenanceRefusedException`.
 | 2 | Exempt content (in this order: `internal-technical`, `edit-kind`, `code`, `label`): inserted as it is, no record, one layer `metadata`, `record`, not applied, `reason` `exempt-edit`. |
 | 3 | The markers that fit, by layer; the built-ins in this order: `server-record`, `image-guard`, `watermark-status`, `html-attribute`, `front-matter`, `key-value`, `sidecar`, `http-header`; then yours; the policy's label when none of them is a label. |
 | 4 | The needed layers checked before signing; `refuse` refuses here. |
-| 5 | The record signed; without one no marker runs, `metadata`, `signed-record`, not applied, `reason` `server-unavailable`; `refuse` refuses here when the content needs metadata (or a label). |
+| 5 | The record signed; without one the content is refused, whatever the policy says: nothing inserted, no placement reported, `ProvenanceRefusedError`, the transcript naming `metadata`, `signed-record`, `server-unavailable`. Placed without a signed record instead: a 503 `provenance_off` from the person's server (`marking_off`), and an own AI whose device cannot sign (`unsigned`). |
 | 6 | Prepare, insert, attach; the pipeline adds `host`, `sink-cannot-carry` when no host marker fits, and the watermark from the receipt when no marker gave it; the layers sorted by layer. An insert that raises after signing: every layer not applied (detail `insert failed: <error>`), reported with `written: false` and `failure`, then raised on. |
 | 7 | Report, observers, transcript. |
 
