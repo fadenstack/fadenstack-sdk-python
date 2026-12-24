@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import ctypes
 import os
+import random
 import stat
 import sys
 import threading
@@ -192,9 +193,9 @@ def reset_for_tests() -> None:
         _chosen = False
 
 
-_REPLACE_ATTEMPTS: Final = 20
-"""How often the last step is tried while another process holds the file (Windows: a plain reader, or another writer's rename
-at the same moment); about two seconds in all."""
+_REPLACE_FOR: Final = 10.0
+"""How long, in seconds, the last step is tried while another process holds the file (Windows: a plain reader, a virus scanner,
+or another writer's rename at the same moment). Two seconds were too short for six writers at once on a busy machine."""
 
 _READ_ATTEMPTS: Final = 3
 _OWNER_FILE_MODE: Final = stat.S_IRUSR | stat.S_IWUSR
@@ -289,13 +290,15 @@ def _create_empty(path: Path) -> None:
 
 def _replace(temporary: Path, target: Path) -> None:
     attempt = 1
+    deadline = time.monotonic() + _REPLACE_FOR
     while True:
         try:
             os.replace(temporary, target)  # rename(2) on macOS and Linux; MoveFileEx on Windows
         except OSError:
-            if attempt >= _REPLACE_ATTEMPTS:
+            if time.monotonic() >= deadline:
                 raise
-            time.sleep(min(10 * attempt, 150) / 1000)
+            # A little at random on top, so writers that met do not try again in step.
+            time.sleep((min(10 * attempt, 150) + random.randint(0, 20)) / 1000)  # noqa: S311 - not for secrets
             attempt += 1
         else:
             return
