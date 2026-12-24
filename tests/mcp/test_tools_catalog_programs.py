@@ -73,17 +73,26 @@ def program(label: str, command: Path | str, *arguments: str, **more: Any) -> Mc
     return server(label, "", command=str(command), arguments=arguments, **more)
 
 
+NO_ANSWER_NEEDED = timedelta(seconds=2)
+"""For a test whose program is never meant to answer ("node" waits on its input): the start gives up soon, not after the limit."""
+
+
 async def start(
     tmp_path: Path,
     *records: McpServerRecord,
     scanner: Any = None,
     importer: McpImporter | None = None,
+    connect_timeout: timedelta | None = None,
 ) -> tuple[MemoryMcpServerStore, McpToolsCatalog]:
-    """An agent that has made its first turn over a memory store holding `records`, and a catalog over it."""
+    """An agent that has made its first turn over a memory store holding `records`, and a catalog over it. `connect_timeout`: the
+    module's limit for a start, when the test does not need the program to answer."""
     store = MemoryMcpServerStore()
     for record in records:
         await store.save(record)
-    rig = standalone(None, mcp={"store": store})
+    mcp: dict[str, Any] = {"store": store}
+    if connect_timeout is not None:
+        mcp["connect_timeout"] = connect_timeout
+    rig = standalone(None, mcp=mcp)
     agent = await ask(rig, "hi")
     if importer is None:
         importer = McpImporter(McpImportLocations(McpOs.LINUX, lambda _: None, str(tmp_path / "home")))
@@ -198,7 +207,7 @@ async def test_a_draft_of_a_saved_program_holds_names_but_never_values_and_savin
 
 
 async def test_the_checks_name_the_problems_of_a_program(tmp_path: Path) -> None:
-    _, catalog = await start(tmp_path, program("alpha", "node"))
+    _, catalog = await start(tmp_path, program("alpha", "node"), connect_timeout=NO_ANSWER_NEEDED)
 
     assert catalog.validate(program_draft(), None) == ServerProblem.NONE
     assert catalog.validate(program_draft(label=""), None) == ServerProblem.LABEL_MISSING
@@ -238,7 +247,7 @@ async def test_saving_a_program_pins_it_and_an_edit_of_its_command_pins_again(tm
 
 
 async def test_the_switch_for_plain_http_is_not_for_a_program_or_a_server_that_is_not_there(tmp_path: Path) -> None:
-    _, catalog = await start(tmp_path, program("alpha", "node"))
+    _, catalog = await start(tmp_path, program("alpha", "node"), connect_timeout=NO_ANSWER_NEEDED)
 
     assert await catalog.set_plain_http_in_lan("alpha", True, "2026-11-15") == ServerProblem.ADDRESS_INVALID
     assert await catalog.set_plain_http_in_lan("nobody", True, "2026-11-15") == ServerProblem.LABEL_MISSING

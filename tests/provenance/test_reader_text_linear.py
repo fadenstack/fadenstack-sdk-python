@@ -105,11 +105,12 @@ _SLOW = [
 
 @pytest.mark.parametrize(("media_type", "text"), _SLOW, ids=[f"{t}:{s[:12]!r}" for t, s in _SLOW])
 def test_four_hundred_thousand_characters_of_a_slow_pattern_read_in_a_moment(media_type: str, text: str) -> None:
-    # Before: 40,000 characters took up to 73 seconds, and ten times as many a hundred times as long. 10 s is room for a busy
-    # machine, never for a square.
-    started = time.perf_counter()
+    # Before: 40,000 characters took up to 73 seconds, and ten times as many a hundred times as long. The process's own CPU time,
+    # not the wall clock: other programs on a busy machine do not count (11.3 s wall clock was seen for a 3 s case, blind test
+    # 24 Dec 2026). 30 s is room for a slow machine, never for a square (hours at this length).
+    started = time.process_time()
     reader_text(text, media_type)
-    assert time.perf_counter() - started < 10
+    assert time.process_time() - started < 30
 
 
 async def test_markup_longer_than_the_limit_is_not_read_and_has_no_text_hash() -> None:

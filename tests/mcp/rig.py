@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, cast
+from datetime import timedelta
+from typing import Any, Final, cast
 
 import httpx2
 
@@ -80,6 +81,10 @@ class Rig:
     builder: AgentBuilder
 
 
+TEST_CONNECT_TIMEOUT: Final = timedelta(seconds=120)
+"""The rig's connect limit for a server or program: room for a busy machine, where the module's default is 30 s."""
+
+
 def standalone(
     fake: FakeMcpServer | None = None,
     *,
@@ -113,7 +118,15 @@ def standalone(
         builder.use_machine_policy(policy)
     if mode is not None:
         builder.use_default_tool_mode(mode)
-    options: dict[str, Any] = {"store": store, "transport": transport or fake, "logger": logs, **(mcp or {})}
+    # A fake program can take long to start on a busy Windows machine (a new .cmd file, a virus scan): 37.8 s was seen with the
+    # module's 30 s default (blind test, 24 Dec 2026). A test that wants the default or a short limit passes `connect_timeout`.
+    options: dict[str, Any] = {
+        "store": store,
+        "transport": transport or fake,
+        "logger": logs,
+        "connect_timeout": TEST_CONNECT_TIMEOUT,
+        **(mcp or {}),
+    }
     module = mcp_module(**options)
     builder.use(module)
     return Rig(model, module, store, asked, logs, builder)
