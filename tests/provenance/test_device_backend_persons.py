@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 from fadenstack.agents import (
     AgentTool,
     FadenstackAgent,
@@ -48,6 +50,19 @@ def _fill_field(editor: Editor, seen: list[Placement[str]]) -> AgentTool:
     )
 
 
+class _Encrypting:
+    """What the OS key store is, here, on every system: a reversible scramble that says it encrypts. Without one (Linux with no
+    Secret Service, as on CI) the key lives in memory and no file is written, by design."""
+
+    encrypts = True
+
+    def protect(self, data: bytes) -> bytes:
+        return bytes(b ^ 0x5A for b in data)
+
+    def unprotect(self, data: bytes) -> bytes:
+        return self.protect(data)
+
+
 def _device() -> LocalProvenanceBackend:
     return LocalProvenanceBackend(LocalProvenanceOptions(timestamping=False))
 
@@ -69,7 +84,10 @@ def _standalone(*parts: str) -> str:
     return os.path.join(paths.user_folder(paths.STANDALONE_USER_ID), *parts)
 
 
-async def test_a_server_agent_on_the_device_backend_keeps_its_records_and_key_in_its_own_persons_folder() -> None:
+async def test_a_server_agent_on_the_device_backend_keeps_its_records_and_key_in_its_own_persons_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("fadenstack.provenance.local_backend.default_protector", _Encrypting)
     seen: list[Placement[str]] = []
     r = await run(
         [_fill_field(Editor(), seen)], "fill_field", {"text": LONG}, module={"backend": _device()}, gateway={"principal": True}
