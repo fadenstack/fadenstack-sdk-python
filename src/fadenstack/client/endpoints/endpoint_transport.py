@@ -17,6 +17,7 @@ import json
 import math
 import ssl
 import time
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
@@ -390,7 +391,26 @@ def to_endpoint_error(response: httpx2.Response, body: str, key_sent: bool) -> F
     error = _classify_endpoint_error(response, body, key_sent)
     error.from_endpoint = True
     error.endpoint_message = clean_endpoint_text(message)
+    if response.status_code == 404 and isinstance(error, EndpointNotCompatibleError) and _has_open_ai_error_object(body):
+        OPEN_AI_ERROR_404S.add(error)
     return error
+
+
+OPEN_AI_ERROR_404S: Final[weakref.WeakSet[BaseException]] = weakref.WeakSet()
+"""The 404s whose body was an OpenAI error object (`{"error": {"message": ...}}`): a server with the chat API that refused the
+request, such as OpenRouter for a model it retired ("... was deprecated on ..."). The connection check reads it after /models
+answered as an OpenAI list, and names the model as not there. Not part of the package's names. TypeScript: `openAiError404s`."""
+
+
+def _has_open_ai_error_object(body: str) -> bool:
+    try:
+        root: object = json.loads(body)
+    except ValueError:
+        return False
+    if not isinstance(root, dict):
+        return False
+    error = cast("dict[str, object]", root).get("error")
+    return isinstance(error, dict) and isinstance(cast("dict[str, object]", error).get("message"), str)
 
 
 def _classify_endpoint_error(response: httpx2.Response, body: str, key_sent: bool) -> FadenstackError:

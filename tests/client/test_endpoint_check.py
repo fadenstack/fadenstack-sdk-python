@@ -16,7 +16,7 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 import httpx2
 import pytest
@@ -239,6 +239,48 @@ async def test_a_model_the_server_does_not_list_is_named() -> None:
     report = await check.run()
 
     assert EndpointProblem.MODEL_NOT_FOUND in report.problems
+
+
+_RETIRED: Final = {"error": {"message": "Qwen3 8B was deprecated on Oct 9, 2026. Please use another model.", "code": 404}}
+
+
+async def test_a_chat_answered_404_with_an_openai_error_object_names_the_model_not_the_address() -> None:
+    check, fake = make("https://openrouter.example/api/v1", EndpointDialect.OPEN_AI_COMPATIBLE, model="qwen/qwen3-8b")
+    fake.models = ["qwen/qwen3-8b"]  # a list can lag behind the retirement
+    fake.intercept = lambda r: OpenAiFake.error(404, _RETIRED) if is_chat(r) else None
+
+    report = await check.run()
+
+    assert report.chat is False
+    assert EndpointProblem.MODEL_NOT_FOUND in report.problems
+    assert EndpointProblem.NOT_COMPATIBLE not in report.problems
+
+
+@pytest.mark.parametrize("body", [{"detail": "Not Found"}, {"error": "not found"}, ""], ids=["fastapi", "text error", "empty"])
+async def test_a_chat_answered_404_without_an_openai_error_object_stays_not_compatible(body: object) -> None:
+    check, fake = make("https://embed.example/v1", EndpointDialect.OPEN_AI_COMPATIBLE)
+    fake.intercept = lambda r: OpenAiFake.error(404, body) if is_chat(r) else None
+
+    report = await check.run()
+
+    assert EndpointProblem.NOT_COMPATIBLE in report.problems
+    assert EndpointProblem.MODEL_NOT_FOUND not in report.problems
+
+
+async def test_a_chat_answered_404_where_models_gave_no_list_stays_not_compatible() -> None:
+    check, fake = make("https://embed.example/v1", EndpointDialect.OPEN_AI_COMPATIBLE)
+    fake.intercept = lambda r: (
+        httpx2.Response(404, content=b"")
+        if r.url.path.endswith("/models")
+        else OpenAiFake.error(404, _RETIRED)
+        if is_chat(r)
+        else None
+    )
+
+    report = await check.run()
+
+    assert EndpointProblem.NOT_COMPATIBLE in report.problems
+    assert EndpointProblem.MODEL_NOT_FOUND not in report.problems
 
 
 async def test_a_stream_without_usage_figures_is_said_and_a_short_context_warned() -> None:

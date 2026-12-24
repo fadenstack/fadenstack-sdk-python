@@ -55,7 +55,12 @@ from fadenstack.client.endpoints.endpoint_errors import (
     EndpointUnreachableError,
     ServerCertificateError,
 )
-from fadenstack.client.endpoints.endpoint_transport import EndpointRequest, EndpointTransport, to_endpoint_error
+from fadenstack.client.endpoints.endpoint_transport import (
+    OPEN_AI_ERROR_404S,
+    EndpointRequest,
+    EndpointTransport,
+    to_endpoint_error,
+)
 from fadenstack.client.endpoints.endpoint_url import endpoint_models, endpoint_root
 from fadenstack.client.endpoints.host_scope import AddressResolver, AddressScope, host_scope
 from fadenstack.client.endpoints.text_watermarks import EndpointWatermarkStatus, TextWatermark, TextWatermarks
@@ -511,7 +516,7 @@ class EndpointCheck:
                     usage, confirmed = await _probe_chat(client)
                     report = replace(report, reachable=True, key_accepted=True, chat=True, usage=usage)
                 except Exception as again:
-                    stop = _stop_of(again, problems)
+                    stop = _stop_of(_model_gone(again, listing), problems)
                     if stop is None:
                         raise
                     return _finish(
@@ -522,7 +527,7 @@ class EndpointCheck:
                         confirmed,
                     )
             else:
-                stop = _stop_of(e, problems)
+                stop = _stop_of(_model_gone(e, listing), problems)
                 if stop is None:
                     raise
                 return _finish(
@@ -600,6 +605,17 @@ def _finish(
             pictures=False,  # standalone has no pictures until D17 (owner, 14 Nov)
         )
     )
+
+
+def _model_gone(e: BaseException, listing: Json | None) -> BaseException:
+    """A chat answered 404 with an OpenAI error object, where /models answered as an OpenAI list: the server has the chat API
+    but not this model (OpenRouter's retired models). Any other error as it is. TypeScript: `modelGone`."""
+    if listing is None or not isinstance(e, EndpointNotCompatibleError) or e not in OPEN_AI_ERROR_404S:
+        return e
+    gone = EndpointModelNotFoundError(e.status, "The endpoint does not have that model (404)", e.code)
+    gone.from_endpoint = e.from_endpoint
+    gone.endpoint_message = e.endpoint_message
+    return gone
 
 
 def _stop_of(e: BaseException, problems: list[EndpointProblem]) -> _Stop | None:
