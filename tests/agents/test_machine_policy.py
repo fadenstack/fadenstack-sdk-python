@@ -474,6 +474,11 @@ def _load_while_held(file: Path) -> MachinePolicy:
 def test_no_policy_file_is_no_policy(tmp_path: Path) -> None:
     assert MachinePolicy.load(tmp_path / "faden-none") is MachinePolicy.NONE
     assert MachinePolicy.load(tmp_path) is MachinePolicy.NONE  # a folder is no file
+    # no folder either, and a folder: none, and nothing asked or ignored
+    assert MachinePolicy.load_reporting(tmp_path / "gone" / "policy.json", untrusted=lambda _: "asked") == PolicyLoad(
+        MachinePolicy.NONE, None
+    )
+    assert MachinePolicy.load_reporting(tmp_path, untrusted=lambda _: "asked") == PolicyLoad(MachinePolicy.NONE, None)
 
 
 def test_a_file_that_is_not_its_is_not_read_at_all_neither_its_server_nor_a_narrowing(tmp_path: Path) -> None:

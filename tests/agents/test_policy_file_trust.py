@@ -146,6 +146,67 @@ def test_check_needs_a_file_and_a_root(tmp_path: Path) -> None:
         policy_file_trust.check(" ", tmp_path)
     with pytest.raises(ValueError, match=r"A root folder is needed\."):
         policy_file_trust.check(tmp_path / "policy.json", "")
+    with pytest.raises(ValueError, match=r"A policy file is needed\."):
+        policy_file_trust.check_folders(" ", tmp_path)
+    with pytest.raises(ValueError, match=r"A root folder is needed\."):
+        policy_file_trust.check_folders(tmp_path / "policy.json", "")
+
+
+def _icacls(*arguments: str) -> None:
+    icacls = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "icacls.exe")
+    subprocess.run([icacls, *arguments], check=True, capture_output=True)  # noqa: S603
+
+
+def _my_sid() -> str:
+    whoami = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "whoami.exe")
+    line = subprocess.run([whoami, "/user", "/fo", "csv", "/nh"], check=True, capture_output=True, text=True).stdout  # noqa: S603
+    return line.strip().split(",")[-1].strip('"')
+
+
+@windows_only
+def test_on_windows_a_policy_file_this_user_may_not_see_forbids_in_its_folders_and_is_ignored_in_others(tmp_path: Path) -> None:
+    folder = tmp_path / "app"
+    folder.mkdir()
+    file = folder / "policy.json"
+    file.write_text('{"standalone":"allowed"}', encoding="utf-8")
+    me = "*" + _my_sid()
+    _icacls(str(file), "/deny", f"{me}:(RD,RA)")
+    _icacls(str(folder), "/deny", f"{me}:(RD)")  # on a folder: list it
+    try:
+        assert not os.path.isfile(file)  # what the SDK asked before 0.3.4, and took for no policy
+
+        closed = MachinePolicy.load_reporting(file, untrusted=lambda _: None)  # the test's folder stands for IT's
+        ignored = MachinePolicy.load_reporting(file, untrusted=lambda _: "not IT's folder")
+
+        assert closed.ignored is None
+        assert closed.policy.standalone == PolicyAccess.FORBIDDEN
+        assert any(w.startswith("The policy file could not be read") for w in closed.policy.warnings)
+        assert ignored.policy is MachinePolicy.NONE
+        assert ignored.ignored == "not IT's folder"
+    finally:
+        _icacls(str(folder), "/remove:d", me)
+        _icacls(str(file), "/remove:d", me)
+
+
+@windows_only
+def test_on_windows_a_file_this_user_may_not_read_in_a_folder_a_user_made_is_not_its_lock(tmp_path: Path) -> None:
+    folder = tmp_path / "app"
+    folder.mkdir()
+    file = folder / "policy.json"
+    file.write_text('{"standalone":"allowed"}', encoding="utf-8")
+    # Every user may delete in the folder. Without this grant it can be IT's after all, as in the test above for a file.
+    _icacls(str(folder), "/grant", "*S-1-5-32-545:(D)")
+    me = "*" + _my_sid()
+    _icacls(str(file), "/deny", f"{me}:(RD)")
+    try:
+        why = policy_file_trust.check_folders(file, tmp_path)
+        loaded = MachinePolicy.load_reporting(file)  # the SDK's own check: a user's folder cannot close the app
+
+        assert why is not None
+        assert loaded.policy is MachinePolicy.NONE
+        assert loaded.ignored == why  # its own folder is judged, as the user's
+    finally:
+        _icacls(str(file), "/remove:d", me)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the check is for Windows")

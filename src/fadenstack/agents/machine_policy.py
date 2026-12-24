@@ -333,32 +333,41 @@ class MachinePolicy:
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> MachinePolicy:
-        """Reads a policy file; none there gives `NONE`. A file that is not JSON, or that exists but cannot be read (no access,
-        locked), forbids what it could have allowed. On Windows a file that is not IT's (`policy_file_trust`: another user of
-        the computer could have written it into `%ProgramData%`) is not read at all, as if there were none: nobody but IT can
-        narrow or redirect the app, and a policy that forbids would let that user switch this person's own AI off. .NET:
-        `Load(path)`."""
+        """Reads a policy file; none there (no file, no folder) gives `NONE`. A file that is not JSON forbids what it could have
+        allowed. So does a file that is there but cannot be read (no access, locked, or hidden from this user by IT), when the
+        folders above it are IT's; in folders that are not, it is ignored as a file that is not IT's. On Windows a file that
+        is not IT's (`policy_file_trust`: another user of the computer could have written it into `%ProgramData%`) is not
+        read at all, as if there were none: nobody but IT can narrow or redirect the app, and a policy that forbids would let
+        that user switch this person's own AI off. .NET: `Load(path)`."""
         return cls.load_reporting(path).policy
 
     @classmethod
     def load_reporting(cls, path: str | os.PathLike[str], *, untrusted: Callable[[str], str | None] | None = None) -> PolicyLoad:
         """As `load`; the result's `ignored` says why a file was not read, for the app's log. `untrusted` is why a file is not
-        IT's, or None when it is; on Windows `policy_file_trust.check` below `%ProgramData%` when not given (a test passes its
-        own). .NET: `Load(path, untrusted, out ignored)`."""
+        IT's, or None when it is; on Windows `policy_file_trust.check` below `%ProgramData%` when not given, and
+        `policy_file_trust.check_folders` for a file that cannot be read (a test passes its own, which judges both). .NET:
+        `Load(path, untrusted, out ignored)`."""
         text = os.fspath(path)
-        if not os.path.isfile(text):
+        try:
+            # Opened, never asked whether it is there first: `os.path.isfile` says no for a file this user may not see.
+            with open(text, "rb") as stream:
+                data = stream.read()
+        except (FileNotFoundError, NotADirectoryError):
             return PolicyLoad(cls.NONE, None)
+        except OSError:
+            if os.path.isdir(text):
+                return PolicyLoad(cls.NONE, None)  # a folder is no file
+            where = (untrusted if untrusted is not None else _folders_not_its)(text)
+            if where is not None:
+                return PolicyLoad(cls.NONE, where)  # in folders that are not IT's, a file nobody can read is not IT's lock
+            return PolicyLoad(_closed("The policy file could not be read"), None)
         why = (untrusted if untrusted is not None else _not_its)(text)
         if why is not None:
             return PolicyLoad(cls.NONE, why)  # not IT's: read as if there were no file
         try:
-            with open(text, "rb") as stream:
-                data = stream.read()
             return PolicyLoad(cls.from_json(_decode(data)), None)
         except (ValueError, RecursionError):
             return PolicyLoad(_closed("The policy file is not valid JSON"), None)
-        except OSError:
-            return PolicyLoad(_closed("The policy file could not be read"), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,6 +430,16 @@ def _not_its(path: str) -> str | None:
         return policy_file_trust.check(path, policy_file_trust.common_application_data())
     except Exception as error:  # ACLs that cannot be read: not IT's
         return f"{path}: its owner and permissions could not be read ({type(error).__name__})"
+
+
+def _folders_not_its(path: str) -> str | None:
+    """This computer's check of the folders above a file that cannot be read: below `%ProgramData%` on Windows, none elsewhere."""
+    if sys.platform != "win32":
+        return None  # Linux and macOS: the app's policy folder (/etc/...) is root's alone
+    try:
+        return policy_file_trust.check_folders(path, policy_file_trust.common_application_data())
+    except Exception as error:  # ACLs that cannot be read: not IT's
+        return f"{path}: the owner and permissions of its folders could not be read ({type(error).__name__})"
 
 
 def _decode(data: bytes) -> str:

@@ -138,6 +138,22 @@ def check(file: str | os.PathLike[str], root: str | os.PathLike[str]) -> str | N
     why = judge(full_file, read_security(full_file), is_file=True)
     if why is not None:
         return why
+    return check_folders(full_file, root_text)
+
+
+def check_folders(file: str | os.PathLike[str], root: str | os.PathLike[str]) -> str | None:
+    """Why the folders above `file` are not IT's, or None when they are: each folder up to (not including) `root`, as `check`
+    judges them, without the file. For a file that is there but cannot be read, whose own owner and permissions may not be
+    readable either: in IT's folders it is IT's lock. Raises as `check` does. .NET: `CheckFolders`."""
+    file_text = os.fspath(file)
+    root_text = os.fspath(root)
+    if not file_text.strip():
+        raise ValueError("A policy file is needed.")
+    if not root_text.strip():
+        raise ValueError("A root folder is needed.")
+    if sys.platform != "win32":
+        raise NotImplementedError("The policy file trust check is for Windows.")
+    full_file = os.path.abspath(file_text)
     top = _trim(os.path.abspath(root_text)).casefold()
     folder = os.path.dirname(full_file)
     while folder:
