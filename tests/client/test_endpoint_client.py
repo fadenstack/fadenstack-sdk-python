@@ -24,6 +24,7 @@ Added for the port: the timeout, the validation of `stream_idle_timeout`, and th
 """
 
 import asyncio
+import dataclasses
 import json
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -460,6 +461,23 @@ async def test_each_dialect_shapes_the_request_its_way() -> None:
     assert "reasoning_effort" not in vllm
     vllm_on = await body_of(EndpointDialect.VLLM, options)
     assert vllm_on["chat_template_kwargs"]["enable_thinking"] is True
+    assert vllm_on["reasoning_effort"] == "high"  # these servers know low, medium and high
+    for level, sent in (
+        (ReasoningEffort.MINIMAL, "low"),
+        (ReasoningEffort.LOW, "low"),
+        (ReasoningEffort.MEDIUM, "medium"),
+        (ReasoningEffort.HIGH, "high"),
+    ):
+        for dialect in (EndpointDialect.VLLM, EndpointDialect.SGLANG, EndpointDialect.LLAMA_CPP):
+            body = await body_of(dialect, ChatOptions(reasoning_effort=level))
+            assert body["chat_template_kwargs"] == {"enable_thinking": True}
+            assert body["reasoning_effort"] == sent
+    sglang_off = await body_of(EndpointDialect.SGLANG, ChatOptions(reasoning_effort=ReasoningEffort.NONE))
+    assert sglang_off["chat_template_kwargs"] == {"enable_thinking": False}  # Off: the switch alone, as before
+    assert "reasoning_effort" not in sglang_off
+    no_levels = await body_of(dataclasses.replace(EndpointDialect.VLLM, effort_levels=False), options)
+    assert no_levels["chat_template_kwargs"] == {"enable_thinking": True}
+    assert "reasoning_effort" not in no_levels
 
     lmstudio = await body_of(EndpointDialect.LM_STUDIO, options)
     assert "reasoning_effort" not in lmstudio

@@ -74,6 +74,11 @@ def endpoint_request(
             # No levels: a level sends no field, and the model thinks as it does by default.
         elif dialect.thinking == ThinkingSwitch.CHAT_TEMPLATE_KWARGS:
             body["chat_template_kwargs"] = {"enable_thinking": effort != "none"}
+            # A level also goes as `reasoning_effort`, for a model that reads one (gpt-oss on vLLM and SGLang); a chat template
+            # that does not (Qwen3) ignores it. These servers know low, medium and high: minimal goes as low, xhigh as high. Off
+            # is the switch alone.
+            if effort != "none" and dialect.effort_levels is not False:
+                body["reasoning_effort"] = {"minimal": "low", "xhigh": "high"}.get(effort, effort)
     wire = body.get("messages")
     if isinstance(wire, list):
         # The person's name stays on the device (data minimisation).

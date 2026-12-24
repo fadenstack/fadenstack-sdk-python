@@ -58,7 +58,8 @@ class ThinkingSwitch(StrEnum):
     """OpenAI's `reasoning_effort` (`none`, `low`, `medium`, `high`)."""
     CHAT_TEMPLATE_KWARGS = "ChatTemplateKwargs"
     """The chat template's own switch, `chat_template_kwargs.enable_thinking` (Qwen and others on vLLM, SGLang, llama.cpp):
-    `false` for no reasoning, `true` for any level."""
+    `false` for no reasoning, `true` for any level, which also goes as `reasoning_effort` (`low`, `medium` or `high`) for a model
+    that reads it (gpt-oss); a model whose template does not (Qwen3) thinks the same at every level."""
 
 
 class WatermarkSwitchOff(StrEnum):
