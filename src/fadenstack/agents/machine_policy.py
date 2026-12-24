@@ -14,7 +14,8 @@ The policy file is the .NET SDK's: a Python app and a .NET app read the same fil
 it lives is the app's choice (Office's `%PROGRAMDATA%\\Fadenstack\\Office\\policy.json`, the desktop's, `/etc/...` on Linux and
 macOS); `MachinePolicy.load(path)` reads it as .NET's `MachinePolicy.Load(path)` does. The file is read as UTF-8, UTF-16 or UTF-32
 by its byte order mark (as .NET's `File.ReadAllText`), with comments and trailing commas allowed. It counts only when it is IT's:
-on Windows by `policy_file_trust.check`, on macOS and Linux by `policy_file_trust.check_posix` (root's, in root's folders).
+on Windows by `policy_file_trust.check`, on macOS and Linux by `policy_file_trust.look_posix` (root's, in root's folders, judged
+before it is read).
 
 PARITY: .NET's `FromJson` allows comments and trailing commas (`JsonCommentHandling.Skip`, `AllowTrailingCommas`); TypeScript's
 `fromJson` is strict (`JSON.parse`). `from_json` here allows them, because the file an administrator wrote for the .NET apps must
@@ -346,10 +347,12 @@ class MachinePolicy:
     def load_reporting(cls, path: str | os.PathLike[str], *, untrusted: Callable[[str], str | None] | None = None) -> PolicyLoad:
         """As `load`; the result's `ignored` says why a file was not read, for the app's log. `untrusted` is why a file is not
         IT's, or None when it is; when not given, on Windows `policy_file_trust.check` below `%ProgramData%` and
-        `policy_file_trust.check_folders` for a file that cannot be read, on macOS and Linux `check_posix` and
-        `check_posix_folders` (a test passes its own, which judges both). .NET:
+        `policy_file_trust.check_folders` for a file that cannot be read (a test passes its own, which judges both). On macOS
+        and Linux, when not given, the file is looked at before it is read (`policy_file_trust.look_posix`). .NET:
         `Load(path, untrusted, out ignored)`."""
         text = os.fspath(path)
+        if untrusted is None and sys.platform != "win32":
+            return cls._load_posix(text)
         try:
             # Opened, never asked whether it is there first: `os.path.isfile` says no for a file this user may not see.
             with open(text, "rb") as stream:
@@ -366,6 +369,32 @@ class MachinePolicy:
         why = (untrusted if untrusted is not None else _not_its)(text)
         if why is not None:
             return PolicyLoad(cls.NONE, why)  # not IT's: read as if there were no file
+        try:
+            return PolicyLoad(cls.from_json(_decode(data)), None)
+        except (ValueError, RecursionError):
+            return PolicyLoad(_closed("The policy file is not valid JSON"), None)
+
+    @classmethod
+    def _load_posix(cls, path: str) -> PolicyLoad:
+        """macOS and Linux: not IT's, ignored with the reason; hidden from this user by a folder of IT's, or IT's but not
+        readable, closed. An owner, mode or ACL that cannot be read, for whatever reason: not IT's. .NET: `LoadPosix`."""
+        try:
+            look = policy_file_trust.look_posix(path)
+        except Exception as error:  # whatever it is, the file is not IT's
+            return PolicyLoad(cls.NONE, f"{path}: its owner and permissions could not be read ({type(error).__name__})")
+        if look.find is policy_file_trust.PosixFind.NONE:
+            return PolicyLoad(cls.NONE, None)
+        if look.find is policy_file_trust.PosixFind.IGNORED:
+            return PolicyLoad(cls.NONE, look.why)
+        if look.find is policy_file_trust.PosixFind.HIDDEN or look.path is None:
+            return PolicyLoad(_closed("The policy file could not be read"), None)
+        try:
+            with open(look.path, "rb") as stream:  # the judged path: no link left in it
+                data = stream.read()
+        except (FileNotFoundError, NotADirectoryError):
+            return PolicyLoad(cls.NONE, None)  # IT took it away since
+        except OSError:
+            return PolicyLoad(_closed("The policy file could not be read"), None)  # IT's file, not for this user: IT's lock
         try:
             return PolicyLoad(cls.from_json(_decode(data)), None)
         except (ValueError, RecursionError):
@@ -425,12 +454,9 @@ MachinePolicy.UNREADABLE = _closed("The machine policy could not be read")
 
 
 def _not_its(path: str) -> str | None:
-    """This computer's check for `MachinePolicy.load`: below `%ProgramData%` on Windows, root's file and folders elsewhere."""
+    """This computer's check for `MachinePolicy.load` on Windows: below `%ProgramData%`."""
     if sys.platform != "win32":
-        try:
-            return policy_file_trust.check_posix(path)
-        except OSError as error:
-            return f"{path}: its owner and permissions could not be read ({type(error).__name__})"
+        return f"{path}: this check is for Windows"  # not reached: load looks with look_posix there; never "IT's"
     try:
         return policy_file_trust.check(path, policy_file_trust.common_application_data())
     except Exception as error:  # ACLs that cannot be read: not IT's
@@ -438,13 +464,9 @@ def _not_its(path: str) -> str | None:
 
 
 def _folders_not_its(path: str) -> str | None:
-    """This computer's check of the folders above a file that cannot be read: below `%ProgramData%` on Windows, root's folders
-    elsewhere."""
+    """This computer's check on Windows of the folders above a file that cannot be read: below `%ProgramData%`."""
     if sys.platform != "win32":
-        try:
-            return policy_file_trust.check_posix_folders(path)
-        except OSError as error:
-            return f"{path}: the owner and permissions of its folders could not be read ({type(error).__name__})"
+        return f"{path}: this check is for Windows"  # not reached: load looks with look_posix there; never "IT's"
     try:
         return policy_file_trust.check_folders(path, policy_file_trust.common_application_data())
     except Exception as error:  # ACLs that cannot be read: not IT's

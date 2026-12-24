@@ -12,10 +12,11 @@ server of theirs, or switch their own AI off. So `MachinePolicy.load` reads the 
 A deployment by an administrator, by Intune or by a group policy (as SYSTEM) passes. The desktop agent's check, shared (security
 review of 17 Nov 2026). `check` is for Windows (elsewhere it raises `NotImplementedError`).
 
-On macOS and Linux `check_posix` asks the same of the file's owner and mode bits: the file and each folder above it, up to `/`,
-are owned by root, and neither their group nor others may write them; for a link, the folders of the path as given and of the
-real path. `/etc`, `/Library/Application Support` and `/Library/Managed Preferences` (an MDM profile) pass as they come. .NET:
-not yet (its owner check off Windows is open).
+On macOS and Linux `look_posix` asks the same of owner and mode bits, before the file is read: the path is walked from `/` one
+name at a time, each link followed by hand, and every folder passed through, every link and the file itself must be owned by
+root, with neither their group nor others allowed to write them (a link by its owner only); on macOS also no ACL that lets
+somebody change them. The file must be a regular file and the path absolute. `/etc`, `/Library/Application Support` and
+`/Library/Managed Preferences` (an MDM profile) pass as they come. .NET: `PosixPolicyTrust.Look`.
 
 The owner and the allow entries are read with `GetNamedSecurityInfoW` (advapi32) through `ctypes`, as .NET reads them with
 `GetAccessControl`; `judge` works on what was read (`FileSecurity`), so it is tested without a file.
@@ -27,22 +28,27 @@ hand-over.
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import os
+import stat
 import struct
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from typing import Final
 
 __all__ = [
     "AccessRule",
     "FileSecurity",
+    "PosixFind",
+    "PosixLook",
     "check",
     "check_folders",
-    "check_posix",
-    "check_posix_folders",
     "common_application_data",
     "judge",
     "judge_posix",
+    "look_posix",
     "read_security",
     "sid_text",
 ]
@@ -197,45 +203,170 @@ def judge_posix(name: str, owner: int, mode: int) -> str | None:
     return None
 
 
-def check_posix(file: str | os.PathLike[str]) -> str | None:
-    """macOS and Linux: why `file` is not IT's, or None when it is: the file, and each folder above it up to `/` (of the path
-    as given and of the real path), as `judge_posix` judges them. Raises `ValueError` for an empty `file`, `OSError` when one
-    cannot be read, `NotImplementedError` on Windows."""
-    full_file = _posix_path(file)
-    real = os.path.realpath(full_file)
-    status = os.stat(real)
-    why = judge_posix(real, status.st_uid, status.st_mode)
-    if why is not None:
-        return why
-    return check_posix_folders(full_file)
+class PosixFind(Enum):
+    """What `look_posix` found at a policy path. .NET: `PosixPolicyFind`."""
+
+    NONE = "none"
+    """No file there (or a folder): no policy."""
+    IGNORED = "ignored"
+    """A file that is not IT's: `PosixLook.why` says why; read as if there were none."""
+    HIDDEN = "hidden"
+    """A folder of IT's hides the file from this user: IT's lock."""
+    FOUND = "found"
+    """IT's file, at `PosixLook.path` (no link in that path)."""
 
 
-def check_posix_folders(file: str | os.PathLike[str]) -> str | None:
-    """macOS and Linux: why the folders above `file` are not IT's, or None when they are, as `check_posix` judges them, without
-    the file. For a file that is there but cannot be read: in IT's folders it is IT's lock. Raises as `check_posix` does."""
-    full_file = _posix_path(file)
-    # The path as given, with each link judged as itself (lstat), and the real path, with each folder as it is.
-    for start, look in ((os.path.dirname(full_file), os.lstat), (os.path.dirname(os.path.realpath(full_file)), os.stat)):
-        folder = start
-        while True:
-            status = look(folder)
-            why = judge_posix(folder, status.st_uid, status.st_mode)
-            if why is not None:
-                return why
-            parent = os.path.dirname(folder)
-            if parent == folder:
-                break
-            folder = parent
-    return None
+@dataclass(frozen=True, slots=True)
+class PosixLook:
+    """What `look_posix` found, and why or where. .NET: `PosixPolicyLook`."""
+
+    find: PosixFind
+    why: str | None = None
+    path: str | None = None
 
 
-def _posix_path(file: str | os.PathLike[str]) -> str:
-    text = os.fspath(file)
-    if not text.strip():
-        raise ValueError("A policy file is needed.")
+_MAX_LINKS: Final = 40  # as Linux's ELOOP
+_FOLDER: Final = 0o040000
+_REGULAR: Final = 0o100000
+
+
+def look_posix(file: str | os.PathLike[str]) -> PosixLook:
+    """macOS and Linux: looks at a policy file before anything reads it. The path is walked from `/` one name at a time, each
+    link followed by hand: every folder passed through, every link and the file itself must pass `judge_posix` and, on macOS,
+    have no ACL that lets somebody change them. The file must be a regular file. A path that is not absolute is not IT's.
+    Nobody but root can then swap what was judged before it is read. Raises `NotImplementedError` on Windows, and `OSError`
+    when a status cannot be read for another reason than "not there" or "hidden": the caller counts the file as not IT's.
+    .NET: `PosixPolicyTrust.Look`."""
     if sys.platform == "win32":
         raise NotImplementedError("This policy file trust check is for macOS and Linux.")
-    return os.path.abspath(text)
+    text = os.fspath(file)
+    if not text.strip() or not text.startswith("/"):
+        return PosixLook(PosixFind.IGNORED, f"{text}: a policy path must be absolute")
+    top = _refused("/")
+    if top is not None:
+        return _ignored(text, top)
+    names = _names(text)
+    current = "/"
+    links = 0
+    while names:
+        name = names.pop(0)
+        if name == "..":
+            current = os.path.dirname(current)  # judged on the way down: every folder above `current` was
+            continue
+        step = "/" + name if current == "/" else current + "/" + name
+        try:
+            status = os.lstat(step)
+        except (FileNotFoundError, NotADirectoryError):
+            return PosixLook(PosixFind.NONE)
+        except PermissionError:
+            return PosixLook(PosixFind.HIDDEN, path=step)  # `current`, judged IT's, lets this user not look in
+        why = judge_posix(step, status.st_uid, status.st_mode) or _writable_by_acl(step)
+        if why is not None:
+            return _ignored(text, why)
+        kind = stat.S_IFMT(status.st_mode)
+        if kind == _LINK:
+            links += 1
+            if links > _MAX_LINKS:
+                return _ignored(text, f"{text}: too many links")
+            target = os.readlink(step)
+            names[0:0] = _names(target)
+            if target.startswith("/"):
+                current = "/"
+            continue
+        if names:
+            if kind != _FOLDER:
+                return PosixLook(PosixFind.NONE)  # a file where a folder should be: nothing there
+            current = step
+            continue
+        if kind == _FOLDER:
+            return PosixLook(PosixFind.NONE)  # a folder is no file
+        if kind == _REGULAR:
+            return PosixLook(PosixFind.FOUND, path=step)
+        return _ignored(text, f"{step}: not a regular file")
+    return PosixLook(PosixFind.NONE)  # the path ends in a folder
+
+
+def _ignored(file: str, why: str) -> PosixLook:
+    """Not IT's, when there is something there; a path through a user's folder to no file is no policy, not a log line."""
+    try:
+        os.lstat(file)
+    except (FileNotFoundError, NotADirectoryError):
+        return PosixLook(PosixFind.NONE)
+    except OSError:
+        pass  # not known: the reason stays
+    return PosixLook(PosixFind.IGNORED, why)
+
+
+def _refused(path: str) -> str | None:
+    status = os.lstat(path)
+    return judge_posix(path, status.st_uid, status.st_mode) or _writable_by_acl(path)
+
+
+def _names(path: str) -> list[str]:
+    return [name for name in path.split("/") if name not in ("", ".")]
+
+
+# macOS ACLs (sys/acl.h): ACL_TYPE_EXTENDED, ACL_FIRST_ENTRY, ACL_NEXT_ENTRY, ACL_EXTENDED_ALLOW.
+_ACL_TYPE_EXTENDED: Final = 0x100
+_ACL_FIRST_ENTRY: Final = 0
+_ACL_NEXT_ENTRY: Final = -1
+_ACL_EXTENDED_ALLOW: Final = 1
+# ACL_WRITE_DATA (ACL_ADD_FILE), ACL_DELETE, ACL_APPEND_DATA (ACL_ADD_SUBDIRECTORY), ACL_DELETE_CHILD, ACL_WRITE_SECURITY,
+# ACL_CHANGE_OWNER.
+_ACL_CHANGES: Final = (1 << 2, 1 << 4, 1 << 5, 1 << 6, 1 << 12, 1 << 13)
+
+
+def _writable_by_acl(path: str) -> str | None:
+    """macOS: why an ACL of `path` itself lets somebody change it (write, append or add, delete, delete what a folder holds,
+    change its permissions or owner), or None when none does; deny entries take away and pass. The mode bits do not show an
+    ACL. Linux: None, as a POSIX ACL that lets others write shows in the group bits (its mask). .NET:
+    `PosixFileStatus.WritableByAcl`."""
+    if sys.platform != "darwin":
+        return None
+    lib = _mac_acl()
+    acl = lib.acl_get_link_np(os.fsencode(path), _ACL_TYPE_EXTENDED)
+    if not acl:
+        code = ctypes.get_errno()
+        if code == errno.ENOENT:
+            return None  # no ACL
+        raise OSError(code, f"The ACL of {path} could not be read")
+    try:
+        entry = ctypes.c_void_p()
+        entry_id = _ACL_FIRST_ENTRY
+        while lib.acl_get_entry(acl, entry_id, ctypes.byref(entry)) == 0:
+            entry_id = _ACL_NEXT_ENTRY
+            tag = ctypes.c_int()
+            permset = ctypes.c_void_p()
+            if lib.acl_get_tag_type(entry, ctypes.byref(tag)) != 0 or lib.acl_get_permset(entry, ctypes.byref(permset)) != 0:
+                raise OSError(ctypes.get_errno(), f"An ACL entry of {path} could not be read")
+            if tag.value != _ACL_EXTENDED_ALLOW:
+                continue
+            for perm in _ACL_CHANGES:
+                found = lib.acl_get_perm_np(permset, perm)
+                if found < 0:
+                    raise OSError(ctypes.get_errno(), f"An ACL entry of {path} could not be read")
+                if found:
+                    return f"{path}: an ACL lets somebody change it"
+        return None
+    finally:
+        lib.acl_free(acl)
+
+
+def _mac_acl() -> ctypes.CDLL:
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    lib.acl_get_link_np.argtypes = [ctypes.c_char_p, ctypes.c_int]
+    lib.acl_get_link_np.restype = ctypes.c_void_p
+    lib.acl_get_entry.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+    lib.acl_get_entry.restype = ctypes.c_int
+    lib.acl_get_tag_type.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+    lib.acl_get_tag_type.restype = ctypes.c_int
+    lib.acl_get_permset.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    lib.acl_get_permset.restype = ctypes.c_int
+    lib.acl_get_perm_np.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.acl_get_perm_np.restype = ctypes.c_int
+    lib.acl_free.argtypes = [ctypes.c_void_p]
+    lib.acl_free.restype = ctypes.c_int
+    return lib
 
 
 def sid_text(sid: bytes) -> str:

@@ -12,15 +12,17 @@ Added for the port: `sid_text` (the SID bytes of an ACE as text), a NULL DACL, a
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
 
 from fadenstack.agents import policy_file_trust
 from fadenstack.agents.machine_policy import MachinePolicy, PolicyAccess
-from fadenstack.agents.policy_file_trust import AccessRule, FileSecurity, judge, judge_posix, sid_text
+from fadenstack.agents.policy_file_trust import AccessRule, FileSecurity, PosixFind, judge, judge_posix, sid_text
 
 ADMINS = "S-1-5-32-544"
 LOCAL_SYSTEM = "S-1-5-18"
@@ -220,9 +222,10 @@ def test_off_windows_an_object_is_its_when_root_owns_it_and_neither_group_nor_ot
     assert judge_posix("/etc", 501, 0o120777) == "/etc: owned by uid 501, not by root"
 
 
-def test_the_posix_check_needs_a_file() -> None:
-    with pytest.raises((ValueError, NotImplementedError)):
-        policy_file_trust.check_posix(" ")
+@windows_only
+def test_the_posix_check_is_not_for_windows() -> None:
+    with pytest.raises(NotImplementedError):
+        policy_file_trust.look_posix("/etc/app/policy.json")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the check is for macOS and Linux")
@@ -232,14 +235,78 @@ def test_off_windows_a_policy_file_a_user_wrote_is_not_its_and_roots_file_in_roo
 
     with pytest.raises(NotImplementedError):
         policy_file_trust.check(file, tmp_path)
+    look = policy_file_trust.look_posix(file)
     loaded = MachinePolicy.load_reporting(file)  # the SDK's own check
     # a user's file, or as root one in a folder everybody may write (/tmp): not IT's, read as if there were none
+    assert look.find is PosixFind.IGNORED
     assert loaded.policy is MachinePolicy.NONE
-    assert loaded.ignored is not None
+    assert loaded.ignored == look.why
     assert MachinePolicy.load_reporting(file, untrusted=lambda _: None).policy.standalone == PolicyAccess.FORBIDDEN
+    assert policy_file_trust.look_posix(f"/etc/faden-none-{uuid.uuid4().hex}/policy.json").find is PosixFind.NONE
+    assert policy_file_trust.look_posix(tmp_path / "faden-none").find is PosixFind.NONE  # no file: no log line
+    assert policy_file_trust.look_posix("/etc").find is PosixFind.NONE  # a folder is no file
+    assert policy_file_trust.look_posix("etc/hosts").find is PosixFind.IGNORED  # not absolute
+    assert policy_file_trust.look_posix(" ").find is PosixFind.IGNORED
     hosts = Path("/etc/hosts")
     if hosts.is_file() and hosts.stat().st_uid == 0:
-        assert policy_file_trust.check_posix(hosts) is None  # root's, in root's /etc (on macOS through the /etc link)
+        found = policy_file_trust.look_posix(hosts)  # root's, in root's /etc (on macOS through the /etc link)
+        assert found.find is PosixFind.FOUND
+        assert policy_file_trust.look_posix("/etc/../etc/./hosts").find is PosixFind.FOUND
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the check is for macOS and Linux")
+def test_off_windows_a_link_a_user_made_on_the_way_is_not_its_even_when_it_leads_to_roots_file(tmp_path: Path) -> None:
+    if not Path("/etc/hosts").is_file():
+        pytest.skip("no /etc/hosts")
+    link = tmp_path / "policy.json"
+    link.symlink_to("/etc/hosts")
+
+    look = policy_file_trust.look_posix(link)
+    loaded = MachinePolicy.load_reporting(link)
+
+    assert look.find is PosixFind.IGNORED  # the user's folder, or the user's link: either is refused first
+    assert loaded.policy is MachinePolicy.NONE
+    assert loaded.ignored is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the check is for macOS and Linux")
+def test_off_windows_as_root_its_file_counts_and_a_writable_folder_a_link_out_or_a_pipe_does_not(tmp_path: Path) -> None:
+    assert sys.platform != "win32"  # for the type checker: os.mkfifo
+    mine = tmp_path / "mine.json"
+    mine.write_text("{}", encoding="utf-8")
+    if mine.stat().st_uid != 0:
+        pytest.skip("only root can lay out IT's folders")
+    folder = Path(f"/etc/faden-test-{uuid.uuid4().hex}")
+    folder.mkdir()
+    try:
+        folder.chmod(0o755)
+        path = folder / "policy.json"
+        path.write_text('{"standalone":"forbidden"}', encoding="utf-8")
+        path.chmod(0o644)
+
+        found = MachinePolicy.load_reporting(path)
+        assert found.policy.standalone == PolicyAccess.FORBIDDEN
+        assert found.ignored is None
+
+        folder.chmod(0o775)  # the group may change it
+        writable = MachinePolicy.load_reporting(path)
+        assert writable.policy is MachinePolicy.NONE
+        assert writable.ignored == f"{folder}: its group or others may write it"
+        folder.chmod(0o755)
+
+        outward = folder / "outward.json"  # root's link into a folder everybody may write
+        outward.symlink_to(mine)
+        linked = MachinePolicy.load_reporting(outward)
+        assert linked.policy is MachinePolicy.NONE
+        assert linked.ignored is not None
+
+        pipe = folder / "pipe.json"
+        os.mkfifo(pipe)
+        not_a_file = MachinePolicy.load_reporting(pipe)  # never opened, so never waits
+        assert not_a_file.policy is MachinePolicy.NONE
+        assert not_a_file.ignored == f"{pipe}: not a regular file"
+    finally:
+        shutil.rmtree(folder)
 
 
 @windows_only
