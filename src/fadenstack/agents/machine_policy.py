@@ -13,8 +13,8 @@ address: `server` stays None, the defaults stay closed.
 The policy file is the .NET SDK's: a Python app and a .NET app read the same file, as an administrator wrote it for either. Where
 it lives is the app's choice (Office's `%PROGRAMDATA%\\Fadenstack\\Office\\policy.json`, the desktop's, `/etc/...` on Linux and
 macOS); `MachinePolicy.load(path)` reads it as .NET's `MachinePolicy.Load(path)` does. The file is read as UTF-8, UTF-16 or UTF-32
-by its byte order mark (as .NET's `File.ReadAllText`), with comments and trailing commas allowed. On Windows it counts only when
-it is IT's (`policy_file_trust.check`); elsewhere the app's policy folder is root's alone.
+by its byte order mark (as .NET's `File.ReadAllText`), with comments and trailing commas allowed. It counts only when it is IT's:
+on Windows by `policy_file_trust.check`, on macOS and Linux by `policy_file_trust.check_posix` (root's, in root's folders).
 
 PARITY: .NET's `FromJson` allows comments and trailing commas (`JsonCommentHandling.Skip`, `AllowTrailingCommas`); TypeScript's
 `fromJson` is strict (`JSON.parse`). `from_json` here allows them, because the file an administrator wrote for the .NET apps must
@@ -335,17 +335,19 @@ class MachinePolicy:
     def load(cls, path: str | os.PathLike[str]) -> MachinePolicy:
         """Reads a policy file; none there (no file, no folder) gives `NONE`. A file that is not JSON forbids what it could have
         allowed. So does a file that is there but cannot be read (no access, locked, or hidden from this user by IT), when the
-        folders above it are IT's; in folders that are not, it is ignored as a file that is not IT's. On Windows a file that
-        is not IT's (`policy_file_trust`: another user of the computer could have written it into `%ProgramData%`) is not
-        read at all, as if there were none: nobody but IT can narrow or redirect the app, and a policy that forbids would let
-        that user switch this person's own AI off. .NET: `Load(path)`."""
+        folders above it are IT's; in folders that are not, it is ignored as a file that is not IT's. A file that is not IT's
+        (`policy_file_trust`: on Windows another user of the computer could have written it into `%ProgramData%`; on macOS and
+        Linux one that root does not own, or in a folder others may write) is not read at all, as if there were none: nobody
+        but IT can narrow or redirect the app, and a policy that forbids would let that user switch this person's own AI off.
+        .NET: `Load(path)` (its check off Windows is open)."""
         return cls.load_reporting(path).policy
 
     @classmethod
     def load_reporting(cls, path: str | os.PathLike[str], *, untrusted: Callable[[str], str | None] | None = None) -> PolicyLoad:
         """As `load`; the result's `ignored` says why a file was not read, for the app's log. `untrusted` is why a file is not
-        IT's, or None when it is; on Windows `policy_file_trust.check` below `%ProgramData%` when not given, and
-        `policy_file_trust.check_folders` for a file that cannot be read (a test passes its own, which judges both). .NET:
+        IT's, or None when it is; when not given, on Windows `policy_file_trust.check` below `%ProgramData%` and
+        `policy_file_trust.check_folders` for a file that cannot be read, on macOS and Linux `check_posix` and
+        `check_posix_folders` (a test passes its own, which judges both). .NET:
         `Load(path, untrusted, out ignored)`."""
         text = os.fspath(path)
         try:
@@ -423,9 +425,12 @@ MachinePolicy.UNREADABLE = _closed("The machine policy could not be read")
 
 
 def _not_its(path: str) -> str | None:
-    """This computer's check for `MachinePolicy.load`: below `%ProgramData%` on Windows, none elsewhere."""
+    """This computer's check for `MachinePolicy.load`: below `%ProgramData%` on Windows, root's file and folders elsewhere."""
     if sys.platform != "win32":
-        return None  # Linux and macOS: the app's policy folder (/etc/...) is root's alone
+        try:
+            return policy_file_trust.check_posix(path)
+        except OSError as error:
+            return f"{path}: its owner and permissions could not be read ({type(error).__name__})"
     try:
         return policy_file_trust.check(path, policy_file_trust.common_application_data())
     except Exception as error:  # ACLs that cannot be read: not IT's
@@ -433,9 +438,13 @@ def _not_its(path: str) -> str | None:
 
 
 def _folders_not_its(path: str) -> str | None:
-    """This computer's check of the folders above a file that cannot be read: below `%ProgramData%` on Windows, none elsewhere."""
+    """This computer's check of the folders above a file that cannot be read: below `%ProgramData%` on Windows, root's folders
+    elsewhere."""
     if sys.platform != "win32":
-        return None  # Linux and macOS: the app's policy folder (/etc/...) is root's alone
+        try:
+            return policy_file_trust.check_posix_folders(path)
+        except OSError as error:
+            return f"{path}: the owner and permissions of its folders could not be read ({type(error).__name__})"
     try:
         return policy_file_trust.check_folders(path, policy_file_trust.common_application_data())
     except Exception as error:  # ACLs that cannot be read: not IT's

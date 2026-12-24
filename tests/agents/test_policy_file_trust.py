@@ -20,7 +20,7 @@ import pytest
 
 from fadenstack.agents import policy_file_trust
 from fadenstack.agents.machine_policy import MachinePolicy, PolicyAccess
-from fadenstack.agents.policy_file_trust import AccessRule, FileSecurity, judge, sid_text
+from fadenstack.agents.policy_file_trust import AccessRule, FileSecurity, judge, judge_posix, sid_text
 
 ADMINS = "S-1-5-32-544"
 LOCAL_SYSTEM = "S-1-5-18"
@@ -209,14 +209,37 @@ def test_on_windows_a_file_this_user_may_not_read_in_a_folder_a_user_made_is_not
         _icacls(str(file), "/remove:d", me)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the check is for Windows")
-def test_off_windows_the_check_is_not_there_and_load_reads_the_file(tmp_path: Path) -> None:
+def test_off_windows_an_object_is_its_when_root_owns_it_and_neither_group_nor_others_may_write_it() -> None:
+    assert judge_posix("/etc/app/policy.json", 0, 0o100644) is None
+    assert judge_posix("/etc/app", 0, 0o040755) is None
+    assert judge_posix("/Library/Application Support", 0, 0o040755) is None  # root:admin 0755
+    assert judge_posix("/etc/app/policy.json", 501, 0o100644) == "/etc/app/policy.json: owned by uid 501, not by root"
+    assert judge_posix("/etc/app", 0, 0o040775) == "/etc/app: its group or others may write it"
+    assert judge_posix("/var/shared", 0, 0o041777) == "/var/shared: its group or others may write it"  # sticky, as /tmp
+    assert judge_posix("/etc", 0, 0o120777) is None  # a link: its own mode says nothing (macOS /etc -> private/etc)
+    assert judge_posix("/etc", 501, 0o120777) == "/etc: owned by uid 501, not by root"
+
+
+def test_the_posix_check_needs_a_file() -> None:
+    with pytest.raises((ValueError, NotImplementedError)):
+        policy_file_trust.check_posix(" ")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the check is for macOS and Linux")
+def test_off_windows_a_policy_file_a_user_wrote_is_not_its_and_roots_file_in_roots_folders_is(tmp_path: Path) -> None:
     file = tmp_path / "policy.json"
     file.write_text('{"standalone":"forbidden"}', encoding="utf-8")
 
     with pytest.raises(NotImplementedError):
         policy_file_trust.check(file, tmp_path)
-    assert MachinePolicy.load(file).standalone == PolicyAccess.FORBIDDEN  # the app's policy folder is root's alone
+    loaded = MachinePolicy.load_reporting(file)  # the SDK's own check
+    # a user's file, or as root one in a folder everybody may write (/tmp): not IT's, read as if there were none
+    assert loaded.policy is MachinePolicy.NONE
+    assert loaded.ignored is not None
+    assert MachinePolicy.load_reporting(file, untrusted=lambda _: None).policy.standalone == PolicyAccess.FORBIDDEN
+    hosts = Path("/etc/hosts")
+    if hosts.is_file() and hosts.stat().st_uid == 0:
+        assert policy_file_trust.check_posix(hosts) is None  # root's, in root's /etc (on macOS through the /etc link)
 
 
 @windows_only

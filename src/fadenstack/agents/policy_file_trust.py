@@ -10,7 +10,12 @@ server of theirs, or switch their own AI off. So `MachinePolicy.load` reads the 
   (creating files in it is what Windows lets every user do there; an existing file owned by IT stays IT's).
 
 A deployment by an administrator, by Intune or by a group policy (as SYSTEM) passes. The desktop agent's check, shared (security
-review of 17 Nov 2026). Windows only: elsewhere the app's policy folder is root's alone (`check` raises `NotImplementedError`).
+review of 17 Nov 2026). `check` is for Windows (elsewhere it raises `NotImplementedError`).
+
+On macOS and Linux `check_posix` asks the same of the file's owner and mode bits: the file and each folder above it, up to `/`,
+are owned by root, and neither their group nor others may write them; for a link, the folders of the path as given and of the
+real path. `/etc`, `/Library/Application Support` and `/Library/Managed Preferences` (an MDM profile) pass as they come. .NET:
+not yet (its owner check off Windows is open).
 
 The owner and the allow entries are read with `GetNamedSecurityInfoW` (advapi32) through `ctypes`, as .NET reads them with
 `GetAccessControl`; `judge` works on what was read (`FileSecurity`), so it is tested without a file.
@@ -32,8 +37,12 @@ __all__ = [
     "AccessRule",
     "FileSecurity",
     "check",
+    "check_folders",
+    "check_posix",
+    "check_posix_folders",
     "common_application_data",
     "judge",
+    "judge_posix",
     "read_security",
     "sid_text",
 ]
@@ -170,6 +179,63 @@ def check_folders(file: str | os.PathLike[str], root: str | os.PathLike[str]) ->
             break
         folder = parent
     return None
+
+
+_GROUP_OR_OTHERS_WRITE: Final = 0o022
+_LINK: Final = 0o120000
+_TYPE: Final = 0o170000
+
+
+def judge_posix(name: str, owner: int, mode: int) -> str | None:
+    """Why the object at `name` is not IT's on macOS or Linux, by its owner (uid) and mode bits; None when it is: root owns it,
+    and neither its group nor others may write it. A link's own mode bits say nothing (Linux gives every link 0777), so a link
+    is judged by its owner only."""
+    if owner != 0:
+        return f"{name}: owned by uid {owner}, not by root"
+    if mode & _TYPE != _LINK and mode & _GROUP_OR_OTHERS_WRITE:
+        return f"{name}: its group or others may write it"
+    return None
+
+
+def check_posix(file: str | os.PathLike[str]) -> str | None:
+    """macOS and Linux: why `file` is not IT's, or None when it is: the file, and each folder above it up to `/` (of the path
+    as given and of the real path), as `judge_posix` judges them. Raises `ValueError` for an empty `file`, `OSError` when one
+    cannot be read, `NotImplementedError` on Windows."""
+    full_file = _posix_path(file)
+    real = os.path.realpath(full_file)
+    status = os.stat(real)
+    why = judge_posix(real, status.st_uid, status.st_mode)
+    if why is not None:
+        return why
+    return check_posix_folders(full_file)
+
+
+def check_posix_folders(file: str | os.PathLike[str]) -> str | None:
+    """macOS and Linux: why the folders above `file` are not IT's, or None when they are, as `check_posix` judges them, without
+    the file. For a file that is there but cannot be read: in IT's folders it is IT's lock. Raises as `check_posix` does."""
+    full_file = _posix_path(file)
+    # The path as given, with each link judged as itself (lstat), and the real path, with each folder as it is.
+    for start, look in ((os.path.dirname(full_file), os.lstat), (os.path.dirname(os.path.realpath(full_file)), os.stat)):
+        folder = start
+        while True:
+            status = look(folder)
+            why = judge_posix(folder, status.st_uid, status.st_mode)
+            if why is not None:
+                return why
+            parent = os.path.dirname(folder)
+            if parent == folder:
+                break
+            folder = parent
+    return None
+
+
+def _posix_path(file: str | os.PathLike[str]) -> str:
+    text = os.fspath(file)
+    if not text.strip():
+        raise ValueError("A policy file is needed.")
+    if sys.platform == "win32":
+        raise NotImplementedError("This policy file trust check is for macOS and Linux.")
+    return os.path.abspath(text)
 
 
 def sid_text(sid: bytes) -> str:
