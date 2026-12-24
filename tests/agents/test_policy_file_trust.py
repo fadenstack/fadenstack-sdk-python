@@ -173,7 +173,7 @@ def test_on_windows_a_policy_file_this_user_may_not_see_forbids_in_its_folders_a
     _icacls(str(file), "/deny", f"{me}:(RD,RA)")
     _icacls(str(folder), "/deny", f"{me}:(RD)")  # on a folder: list it
     try:
-        assert not os.path.isfile(file)  # what the SDK asked before 0.3.4, and took for no policy
+        assert not os.path.isfile(file)  # what the SDK asked before 0.3.5, and took for no policy
 
         closed = MachinePolicy.load_reporting(file, untrusted=lambda _: None)  # the test's folder stands for IT's
         ignored = MachinePolicy.load_reporting(file, untrusted=lambda _: "not IT's folder")
