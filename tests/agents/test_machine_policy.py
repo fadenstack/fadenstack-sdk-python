@@ -204,6 +204,14 @@ def test_an_unknown_key_is_ignored_and_reported() -> None:
     assert "telemetry" not in policy.locked
 
 
+def test_a_list_entry_of_spaces_alone_is_left_out_and_reported() -> None:
+    policy = MachinePolicy.from_json('{"endpoints":["   "," https://llm.example.test "],"mcp":["\\t"]}')
+
+    assert policy.endpoints == ("https://llm.example.test",)
+    assert policy.mcp.items == ()
+    assert sum("not text" in w for w in policy.warnings) == 2
+
+
 # ---- the app's own keys (.NET) -----------------------------------------------------------------------------------------------
 
 MAX_APP_KEYS = 64
@@ -635,8 +643,8 @@ def test_the_texts_of_the_warnings_are_the_sdks() -> None:
     )
 
 
-def test_a_listed_entry_is_trimmed_and_an_entry_of_only_spaces_is_kept_as_empty() -> None:
-    assert MachinePolicy.from_({"mcp": [" notes-db ", "  "]}).mcp.items == ("notes-db", "")
+def test_a_listed_entry_is_trimmed_and_an_entry_of_only_spaces_is_left_out() -> None:
+    assert MachinePolicy.from_({"mcp": [" notes-db ", "  "]}).mcp.items == ("notes-db",)
 
 
 def test_a_server_is_read_as_a_browser_reads_an_address() -> None:

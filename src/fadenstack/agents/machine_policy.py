@@ -820,8 +820,10 @@ def _strings(value: object, key: str, warnings: list[str]) -> list[str]:
         return []
     items: list[str] = []
     for item in cast("list[object]", value):
-        if isinstance(item, str) and len(item) > 0:
-            items.append(item.strip())
+        # Stripped before the check: an entry of spaces alone is left out, not kept as an empty entry.
+        text = item.strip() if isinstance(item, str) else ""
+        if text:
+            items.append(text)
         else:
             warnings.append(f"'{key}' holds an entry that is not text: left out.")
     return items
