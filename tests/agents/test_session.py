@@ -639,6 +639,23 @@ async def test_a_rate_limit_ends_the_turn_with_its_notice_and_wait() -> None:
     assert [(n.outcome, n.retry_after) for n in result.notices] == [("rate_limited", timedelta(seconds=30))]
 
 
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [("shared_ai_busy", "shared_ai_busy"), ("rate_limit_rpm", "rate_limit_rpm"), ("not a token!", None), ("x" * 65, None)],
+)
+async def test_a_rate_limits_notice_carries_its_code_when_it_is_a_plain_token(given: str, kept: str | None) -> None:
+    # An app can say which limit applied in the person's language; the message stays the SDK's English line.
+    s = await setup({"model": always(FakeReply(rate_limit={"code": given}))})
+    session = await s.agent.start_session()
+    result = await session.send("hi")
+
+    assert [(n.outcome, n.code) for n in result.notices] == [("rate_limited", kept)]
+    entries = [e.data for e in session.transcript if e.type == EntryTypes.GOVERNANCE_NOTICE]
+    assert [e.get("code") for e in entries] == [kept]
+    assert len(entries) == 1
+    assert ("code" in entries[0]) == (kept is not None)
+
+
 async def test_a_client_tool_the_gateway_refused_is_not_run() -> None:
     def model(request: FakeModelRequest) -> FakeReply:
         if last_tool_results(request):

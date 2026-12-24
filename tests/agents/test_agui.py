@@ -523,6 +523,10 @@ async def test_a_notice_writes_every_field_in_order_and_the_retry_wait_in_whole_
     assert list(value) == ["outcome", "stage", "category", "message", "decisionId", "requestId", "retryAfterMs"]
     assert value["retryAfterMs"] == 2500
 
+    coded = lines(await run([started, NoticeRaised(turn_id=T, notice=dataclasses.replace(notice, code="shared_ai_busy"))]))[1]
+    assert list(coded["value"])[-1] == "code"  # after the wait, as TypeScript writes it
+    assert coded["value"]["code"] == "shared_ai_busy"
+
 
 async def test_a_tool_result_without_text_is_empty_and_its_duration_is_truncated_to_milliseconds() -> None:
     done_call = ToolCallCompleted(

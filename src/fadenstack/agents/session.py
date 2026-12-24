@@ -304,6 +304,15 @@ def _now_ms() -> float:
     return time.perf_counter() * 1000.0
 
 
+_NOTICE_CODE: Final = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def _notice_code(code: str | None) -> str | None:
+    """A limit's code for its notice, only when it is a plain token. TypeScript: `noticeCode`. .NET:
+    `EndpointTransport.SafeCode`."""
+    return code if code is not None and _NOTICE_CODE.fullmatch(code) else None
+
+
 def _js_round(value: float) -> int:
     """TypeScript's `Math.round`: a half goes up."""
     return math.floor(value + 0.5)
@@ -1733,7 +1742,14 @@ class Turn:
                     raise
                 raise self._stopped(error) from error
             if isinstance(error, FadenstackRateLimitedError):
-                await self._notice(GovernanceNotice(outcome="rate_limited", message=str(error), retry_after=error.retry_after))
+                await self._notice(
+                    GovernanceNotice(
+                        outcome="rate_limited",
+                        message=str(error),
+                        retry_after=error.retry_after,
+                        code=_notice_code(error.code),
+                    )
+                )
                 await self._end(TurnStatus.ERROR, ChatOutcome.RATE_LIMITED)
                 return
             await self._end(TurnStatus.ERROR, None)
@@ -3426,6 +3442,8 @@ class Turn:
             data["decision_id"] = notice.decision_id
         if notice.retry_after is not None:
             data["retry_after_ms"] = _js_round(notice.retry_after.total_seconds() * 1000)
+        if notice.code is not None:
+            data["code"] = notice.code
         await self._access.append(EntryTypes.GOVERNANCE_NOTICE, self._id, data, None)
         write_log(
             self._settings.logger,
@@ -3434,7 +3452,7 @@ class Turn:
                 "Outcome": notice.outcome,
                 "Stage": notice.stage,
                 "Category": notice.category,
-                "Code": None,
+                "Code": notice.code,
                 "DecisionId": notice.decision_id,
             },
             self._scope,

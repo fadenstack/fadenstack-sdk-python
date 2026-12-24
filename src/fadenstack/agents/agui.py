@@ -346,6 +346,8 @@ def _notice_value(notice: GovernanceNotice) -> dict[str, object]:
         value["requestId"] = notice.request_id
     if notice.retry_after is not None:
         value["retryAfterMs"] = int(notice.retry_after / _MILLISECOND)
+    if notice.code is not None:
+        value["code"] = notice.code
     return value
 
 

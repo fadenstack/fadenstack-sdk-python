@@ -44,6 +44,10 @@ class GovernanceNotice:
     request_id: str | None = None
     retry_after: timedelta | None = None
     """For a limit (429): when to try again. TypeScript: `retryAfterMs`."""
+    code: str | None = None
+    """For a limit (429): which limit applied, the server's or the endpoint's own code (`shared_ai_busy`, `rate_limit_exceeded`,
+    ...), only when it is a plain token (`A-Za-z0-9_.:-`, at most 64 characters). An app can say it in the person's language;
+    `message` stays the SDK's English line. Kept in the chat's history. TypeScript: `code`. .NET: `GovernanceNotice.Code`."""
 
 
 def read_notice(value: Any, retry_after: timedelta | None = None) -> GovernanceNotice:
