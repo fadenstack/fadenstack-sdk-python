@@ -249,7 +249,7 @@ def test_the_previews_tail_names_the_call() -> None:
 # ---- the session rule -----------------------------------------------------------------------------------------------------
 
 
-def test_inclusion_leaves_out_a_commands_turn_a_refused_prompt_a_failed_a_cancelled_and_an_older_unended_turn() -> None:
+def test_inclusion_leaves_out_a_commands_turn_and_a_refused_prompt_and_keeps_the_question_of_a_stopped_turn() -> None:
     entries = [
         entry(EntryTypes.USER_COMMAND, "cmd", {"name": "x"}),
         entry(EntryTypes.TURN_END, "cmd", {}, TurnStatus.OK),
@@ -265,7 +265,7 @@ def test_inclusion_leaves_out_a_commands_turn_a_refused_prompt_a_failed_a_cancel
         entry(EntryTypes.USER_MESSAGE, "now", {"text": "f"}),  # no end, the newest: in progress
     ]
     included = inclusion(entries)
-    assert [included(e) for e in entries if e.type == EntryTypes.USER_MESSAGE] == [False, False, False, False, True, True]
+    assert [included(e) for e in entries if e.type == EntryTypes.USER_MESSAGE] == [False, True, True, True, True, True]
 
 
 def test_inclusion_keeps_only_the_question_of_a_refused_answer_and_takes_an_end_without_status_as_ok() -> None:
@@ -611,3 +611,146 @@ def test_a_note_in_the_middle_of_a_message_or_with_other_text_after_the_break_is
     assert without_read_back(messages).changed is False
     one = UserMessage(role="user", content=f"Hi.\n\n{dropped_marker_read_back(1)}")
     assert without_read_back([one]).messages[0].content == f"Hi.\n\n{dropped_marker(1)}"
+
+
+# ---- stopped and failed turns ---------------------------------------------------------------------------------------------
+
+_CANCELLED = "The person stopped your answer to this message before it finished; its tool calls and results are not kept."
+_FAILED = "Your answer to this message failed before it finished; its tool calls and results are not kept."
+
+
+def _call(call_id: str) -> dict[str, object]:
+    return {"id": call_id, "name": "search", "arguments": "{}"}
+
+
+def _history(entries: list[TranscriptEntry]) -> list[dict[str, Any]]:
+    return [wire(m) for m in ContextBuilder().build(entries)]
+
+
+def test_a_turn_stopped_in_its_text_keeps_the_question_with_a_note_and_the_text() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "partial"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries) == [
+        {"role": "user", "content": "first\n\n" + _CANCELLED},
+        {"role": "assistant", "content": "partial"},
+        {"role": "user", "content": "second"},
+    ]
+
+
+def test_a_turn_stopped_after_a_call_without_a_result_keeps_the_text_and_no_call() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "looking", "tool_calls": [_call("c1")]}),
+        entry(EntryTypes.TOOL_START, "t1", {"call_id": "c1"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries) == [
+        {"role": "user", "content": "first\n\n" + _CANCELLED},
+        {"role": "assistant", "content": "looking"},
+        {"role": "user", "content": "second"},
+    ]
+
+
+def test_a_turn_stopped_after_a_call_with_a_result_keeps_the_result_out() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "", "tool_calls": [_call("c1")]}),
+        entry(EntryTypes.TOOL_COMPLETE, "t1", {"call_id": "c1", "result": "SECRET RESULT"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "so far"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    history = _history(entries)
+    assert history == [
+        {"role": "user", "content": "first\n\n" + _CANCELLED},
+        {"role": "assistant", "content": "so far"},
+        {"role": "user", "content": "second"},
+    ]
+    assert "SECRET RESULT" not in str(history)
+    assert inclusion(entries)(entries[2]) is False
+
+
+def test_a_turn_stopped_before_any_answer_merges_with_the_next_question_and_keeps_its_note() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+        entry(EntryTypes.TURN_END, "t2", {}, TurnStatus.CANCELLED),
+        entry(EntryTypes.USER_MESSAGE, "t3", {"text": "third"}),
+    ]
+    assert _history(entries) == [
+        {"role": "user", "content": f"first\n\n{_CANCELLED}\n\nsecond\n\n{_CANCELLED}\n\nthird"},
+    ]
+
+
+def test_an_older_turn_without_an_end_counts_as_stopped() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "partial"}),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries)[0] == {"role": "user", "content": "first\n\n" + _CANCELLED}
+
+
+def test_a_failed_turn_keeps_the_question_with_its_note_and_the_text() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "partial", "tool_calls": [_call("c1")]}),
+        entry(EntryTypes.TOOL_COMPLETE, "t1", {"call_id": "c1", "result": "r"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.ERROR),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries) == [
+        {"role": "user", "content": "first\n\n" + _FAILED},
+        {"role": "assistant", "content": "partial"},
+        {"role": "user", "content": "second"},
+    ]
+
+
+def test_the_newest_turn_in_progress_goes_whole_without_a_note() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "", "tool_calls": [_call("c1")]}),
+        entry(EntryTypes.TOOL_COMPLETE, "t1", {"call_id": "c1", "result": "r"}),
+    ]
+    history = _history(entries)
+    assert history[0] == {"role": "user", "content": "first"}
+    assert history[1]["tool_calls"][0]["id"] == "c1"
+    assert history[2]["role"] == "tool"
+
+
+def test_a_prompt_blocked_turn_stays_out_whole() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "blocked"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "refused"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.PROMPT_BLOCKED),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries) == [{"role": "user", "content": "second"}]
+
+
+def test_a_stopped_turn_with_a_prompt_blocked_notice_stays_out_whole() -> None:
+    for end in (TurnStatus.CANCELLED, TurnStatus.ERROR):
+        entries = [
+            entry(EntryTypes.USER_MESSAGE, "t1", {"text": "blocked"}),
+            entry(EntryTypes.GOVERNANCE_NOTICE, "t1", {"outcome": "prompt_blocked", "message": "no"}),
+            entry(EntryTypes.TURN_END, "t1", {}, end),
+            entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+        ]
+        assert _history(entries) == [{"role": "user", "content": "second"}]
+
+
+def test_a_stopped_turn_with_a_response_blocked_notice_keeps_only_the_question_with_its_note() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "refused text"}),
+        entry(EntryTypes.GOVERNANCE_NOTICE, "t1", {"outcome": "response_blocked", "message": "no"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.ERROR),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries) == [{"role": "user", "content": f"first\n\n{_FAILED}\n\nsecond"}]

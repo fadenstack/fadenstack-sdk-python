@@ -124,7 +124,7 @@ def test_merge_with_a_message_before_them_that_has_none_a_turn_whose_answer_was_
     }
 
 
-def test_are_left_out_with_a_turn_the_app_closed_on_unless_it_is_the_one_running() -> None:
+def test_go_with_a_turn_the_app_closed_on_as_with_a_stopped_one_and_stay_with_the_one_running() -> None:
     cut = [
         entry(
             EntryTypes.USER_MESSAGE,
@@ -140,10 +140,15 @@ def test_are_left_out_with_a_turn_the_app_closed_on_unless_it_is_the_one_running
     running = ContextBuilder().build(cut)
     assert [m.role for m in running] == ["user", "assistant"]
     later = ContextBuilder().build([*cut, entry(EntryTypes.USER_MESSAGE, "t2", {"text": "again"})])
-    assert [wire(m) for m in later] == [{"role": "user", "content": "again"}]
+    # The turn the app closed on is kept as a stopped one: the question (its picture still among the newest) with its note,
+    # merged with the next question, and no tool call.
+    assert [m.role for m in later] == ["user"]
+    assert isinstance(later[0].content, list)
+    assert later[0].content[-1].text.endswith("again")  # type: ignore[union-attr]
+    assert "not kept" in later[0].content[-1].text  # type: ignore[union-attr]
 
 
-def test_are_left_out_of_a_message_whose_turn_failed_with_the_rest_of_it() -> None:
+def test_stay_with_the_question_of_a_turn_that_failed_with_its_note() -> None:
     entries = [
         entry(
             EntryTypes.USER_MESSAGE,
@@ -153,4 +158,7 @@ def test_are_left_out_of_a_message_whose_turn_failed_with_the_rest_of_it() -> No
         entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.ERROR),
         *turn("t2", "next"),
     ]
-    assert all(isinstance(m.content, str) for m in ContextBuilder().build(entries))
+    history = ContextBuilder().build(entries)
+    assert history[0].role == "user"
+    assert isinstance(history[0].content, list)
+    assert "failed before it finished" in history[0].content[-1].text  # type: ignore[union-attr]

@@ -63,8 +63,8 @@ class EntryTypes:
 
 
 class TurnStatus:
-    """How a turn ended; blocked, failed and cancelled turns are not sent to the model again. TypeScript: `TurnStatus`.
-    .NET: `TurnStatus`."""
+    """How a turn ended; a blocked prompt is not sent to the model again; a failed or cancelled turn goes without its tool
+    calls and results. TypeScript: `TurnStatus`. .NET: `TurnStatus`."""
 
     OK: Final = "ok"
     PROMPT_BLOCKED: Final = "prompt_blocked"
