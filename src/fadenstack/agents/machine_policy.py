@@ -158,6 +158,7 @@ _KEYS: Final[tuple[str, ...]] = (
     "supportEmail",
     "app",
     "builtinSkills",
+    "acceptCertificates",
 )
 
 
@@ -185,6 +186,11 @@ class MachinePolicy:
     """The skills the app ships with (`builtinSkills`, sdk 0.3.1; the owner's decision O-6): allowed when the policy does not say,
     also with a server, as built-in skills are on by default; `FORBIDDEN` keeps them out of every turn. TypeScript:
     `builtinSkills`. .NET: `BuiltinSkills`."""
+    accept_certificates: PolicyAccess = PolicyAccess.ALLOWED
+    """Trusting a server certificate from an unknown authority in an app's connection step (`acceptCertificates`, sdk 0.3.5; the
+    .NET wizard's "Trust this server"): allowed when the policy does not say; `FORBIDDEN` leaves only the CA IT sets up, and so
+    does a value the SDK does not know. The key is read so one policy file serves every app. TypeScript: `acceptCertificates`.
+    .NET: `AcceptCertificates`."""
     timestamping: TimestampingPolicy = TimestampingPolicy.ON
     """RFC 3161 time-stamps for records signed on the device (only a hash leaves the device; F10): on, off, or an own server."""
     chat_retention: ChatRetentionChoice | None = None
@@ -321,6 +327,7 @@ class MachinePolicy:
             skills=_rule(values, "skills", by_default_rule, warnings),
             web_search=_access(values, "webSearch", by_default, warnings),
             builtin_skills=_access(values, "builtinSkills", PolicyAccess.ALLOWED, warnings),
+            accept_certificates=_access(values, "acceptCertificates", PolicyAccess.ALLOWED, warnings),
             timestamping=_timestamps(values, warnings),
             chat_retention=_retention(values["chatRetention"], warnings) if "chatRetention" in values else None,
             content_logging=_access(values, "contentLogging", PolicyAccess.ALLOWED, warnings),
@@ -433,6 +440,7 @@ def _closed(why: str) -> MachinePolicy:
         skills=PolicyRule.FORBIDDEN,
         web_search=PolicyAccess.FORBIDDEN,
         builtin_skills=PolicyAccess.FORBIDDEN,
+        accept_certificates=PolicyAccess.FORBIDDEN,
         timestamping=TimestampingPolicy.OFF,
         content_logging=PolicyAccess.FORBIDDEN,
         chat_retention=DEFAULT_CHAT_RETENTION,  # old chats are deleted as by default; the person cannot turn it off
@@ -440,8 +448,8 @@ def _closed(why: str) -> MachinePolicy:
         app_closed=True,  # the app's own keys read as forbidden: its browser lane and screen reading stay off
         locked=tuple(k for k in _KEYS if k != "server"),
         warnings=(
-            f"{why}: standalone, local MCP, local skills, built-in skills, web search and plain http are forbidden; "
-            "time-stamps are off.",
+            f"{why}: standalone, local MCP, local skills, built-in skills, web search, plain http and trusting a server "
+            "certificate in the wizard are forbidden; time-stamps are off.",
         ),
     )
 

@@ -39,9 +39,10 @@ def test_each_key_is_read_and_locked() -> None:
       {"server":"https://ai.example.test","standalone":"allowed","endpoints":["http://localhost:11434","https://llm.example.test/v1"],
        "plainHttp":"forbidden","mcp":["notes-db"],"skills":"allowed","webSearch":"forbidden","timestamping":"off",
        "chatRetention":{"autoDelete":false,"maxAgeDays":30,"maxSessions":100},"contentLogging":"forbidden","auditRetentionDays":90,"supportEmail":"it-help@corp.example",
-       "app":{"lanes.browser":"forbidden"},"builtinSkills":"forbidden"}"""
+       "app":{"lanes.browser":"forbidden"},"builtinSkills":"forbidden","acceptCertificates":"forbidden"}"""
     )
     assert policy.support_email == "it-help@corp.example"
+    assert policy.accept_certificates == PolicyAccess.FORBIDDEN
 
     assert policy.content_logging == PolicyAccess.FORBIDDEN
     assert policy.server is not None
@@ -60,6 +61,16 @@ def test_each_key_is_read_and_locked() -> None:
     assert policy.chat_retention == ChatRetentionChoice(auto_delete=False, max_age_days=30, max_sessions=100)
     assert sorted(policy.locked) == sorted(MachinePolicy.KEYS)
     assert policy.warnings == ()
+
+
+def test_trusting_a_server_certificate_in_a_connection_step_is_allowed_unless_the_policy_forbids_it() -> None:
+    assert MachinePolicy.NONE.accept_certificates == PolicyAccess.ALLOWED
+    assert MachinePolicy.from_json('{"server":"https://ai.example.test"}').accept_certificates == PolicyAccess.ALLOWED
+    assert MachinePolicy.from_json('{"acceptCertificates":"forbidden"}').accept_certificates == PolicyAccess.FORBIDDEN
+    odd = MachinePolicy.from_json('{"acceptCertificates":"sometimes"}')
+    assert odd.accept_certificates == PolicyAccess.FORBIDDEN
+    assert len(odd.warnings) == 1
+    assert MachinePolicy.UNREADABLE.accept_certificates == PolicyAccess.FORBIDDEN
 
 
 def test_content_logging_is_allowed_when_the_policy_says_nothing_and_a_value_it_does_not_know_narrows() -> None:
@@ -334,8 +345,8 @@ def test_unreadable_for_a_host_whose_policy_source_failed_forbids_what_none_allo
     assert policy.server is None
     assert sorted(policy.locked) == sorted(k for k in MachinePolicy.KEYS if k != "server")
     assert policy.warnings == (
-        "The machine policy could not be read: standalone, local MCP, local skills, built-in skills, web search and plain http "
-        "are forbidden; time-stamps are off.",
+        "The machine policy could not be read: standalone, local MCP, local skills, built-in skills, web search, plain http and "
+        "trusting a server certificate in the wizard are forbidden; time-stamps are off.",
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
         policy.standalone = PolicyAccess.ALLOWED  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue]
