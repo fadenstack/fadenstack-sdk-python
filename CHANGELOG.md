@@ -4,13 +4,27 @@ All notable changes to the Fadenstack Python SDK (the `fadenstack-sdk` package).
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/):
 before 1.0, a minor version may break the API, and this file says where it does.
 
-## [Unreleased]
+## [0.3.5] - 2026-12-26
 
-### Added
+### New
 
 - **Machine policy `acceptCertificates`.** The SDK reads the key, so one policy file serves every app. Default
   `allowed`, but `forbidden` where the policy names a `server`. An unknown value or an unreadable policy means
   `forbidden`.
+- A rate limit's notice (429) now has the server's or the endpoint's own `code`, if it is a plain token of at most 64
+  characters.
+
+### Fixed
+
+- A policy file in a folder this user may not open no longer counts as no policy. It now counts as unreadable, so the
+  policy forbids.
+- After Stop, the next request keeps the question and the text so far. The stopped turn's tool calls and results stay
+  out.
+- **On Linux and macOS, only root's policy file counts.** A file that root does not own, or whose folders are not
+  root's, is now ignored. `load_reporting` says why (`ignored`).
+- Low, Medium and High thinking on vLLM, SGLang and llama.cpp now also send `reasoning_effort`, for models that read it,
+  such as gpt-oss.
+- The connection check now says when a 404 may mean a retired model.
 
 ## [0.3.4] - 2026-12-24
 
