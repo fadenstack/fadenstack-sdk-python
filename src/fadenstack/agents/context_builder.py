@@ -165,7 +165,7 @@ PREVIEW_LENGTH: Final = 800
 
 class ContextBuilder:
     """Builds a request's history from the transcript, with the session rule applied on the device: a refused prompt is left
-    out whole; of a cancelled or failed turn only the question and the answer's text stay, with a note
+    out whole, as is a failed turn; of a cancelled turn only the question and the answer's text stay, with a note
     on the question for the model, and none of its tool calls or results; of a refused answer only the question stays;
     consecutive user messages are merged; and
     the oldest turns go when the history passes the budget. Pictures go with the newest messages only
@@ -288,13 +288,15 @@ class ContextBuilder:
 
 def inclusion(entries: Sequence[TranscriptEntry]) -> Callable[[TranscriptEntry], bool]:
     """The session rule as a test of one entry: what of the transcript may reach the model at all. A host command's turn is
-    left out whole, as is a refused prompt; of a failed or cancelled turn (an older turn without an end is cancelled) only the
-    question and the answer's text stay (`stopped_notes` names the turns; the history drops the answer's tool calls), and no
-    tool result, unless the turn has a governance notice that refused its prompt (left out whole) or its answer (only the
-    question stays); of a refused answer only the question stays. The history and `read_result` both follow it, so a read-back
-    never reaches what the history never carried. TypeScript: `inclusion`. .NET: `ContextBuilder.Inclusion`."""
+    left out whole, as is a refused prompt and a failed turn; of a cancelled turn (an older turn without an end is cancelled)
+    only the question and the answer's text stay (`stopped_notes` names the turns; the history drops the answer's tool calls),
+    and no tool result, unless the turn has a governance notice that refused its prompt (left out whole) or its answer (only
+    the question stays); of a refused answer only the question stays. A failed turn stays out because the gateway often refuses
+    it for good (a picture or size rule of the organisation, ASVS 5.0 V16.5.2): sent again, it would fail every later request
+    of the chat. The history and `read_result` both follow it, so a read-back never reaches what the history never carried.
+    TypeScript: `inclusion`. .NET: `ContextBuilder.Inclusion`."""
     status = _turn_statuses(entries)
-    # A refused prompt or answer never comes back through a turn that was then stopped or failed: its notice decides.
+    # A refused prompt or answer never comes back through a turn that was then stopped: its notice decides.
     refusals: dict[str, str] = {}
     for e in entries:
         if e.type == EntryTypes.GOVERNANCE_NOTICE and e.turn_id:
@@ -316,9 +318,9 @@ def inclusion(entries: Sequence[TranscriptEntry]) -> Callable[[TranscriptEntry],
         # The newest turn without an end is in progress: all of it. An older one was cut off (the app closed while
         # it ran): kept as a cancelled one is, without its tool calls and results.
         turn_status = status.get(entry.turn_id, TurnStatus.OK)
-        if turn_status == TurnStatus.PROMPT_BLOCKED:
+        if turn_status in (TurnStatus.PROMPT_BLOCKED, TurnStatus.ERROR):
             return False
-        if turn_status in (TurnStatus.ERROR, TurnStatus.CANCELLED):
+        if turn_status == TurnStatus.CANCELLED:
             return entry.type in (EntryTypes.USER_MESSAGE, EntryTypes.ASSISTANT_MESSAGE)
         return turn_status != TurnStatus.RESPONSE_BLOCKED or entry.type == EntryTypes.USER_MESSAGE
 
@@ -339,17 +341,18 @@ def _turn_statuses(entries: Sequence[TranscriptEntry]) -> dict[str, str]:
 
 
 CANCELLED_NOTE: Final = (
-    "The person stopped your answer to this message before it finished; its tool calls and results are not kept."
+    "[Note from the app, not from the person: the person stopped your answer to this message before it finished. "
+    "Its tool calls and results are not kept, and an action it started may or may not have run. "
+    "Do not repeat or resume it unless the person asks again.]"
 )
-"""The note on the question of a stopped turn (a cancelled one, or an older one without an end). TypeScript:
-`CANCELLED_TURN_NOTE`. .NET: `ContextBuilder.StoppedNote`."""
-ERROR_NOTE: Final = "Your answer to this message failed before it finished; its tool calls and results are not kept."
-"""The note on the question of a failed turn. TypeScript: `FAILED_TURN_NOTE`. .NET: `ContextBuilder.FailedNote`."""
+"""The note on the question of a stopped turn (a cancelled one, or an older one without an end), in the app's voice. The
+answer's text stays while its calls and results go, so the note says an announced action may have run and must not be redone
+unasked. TypeScript: `CANCELLED_TURN_NOTE`. .NET: `ContextBuilder.StoppedNote`."""
 
 
 def stopped_notes(entries: Sequence[TranscriptEntry]) -> dict[str, str]:
-    """The note for each cancelled or failed turn that is in the history, by turn id. TypeScript: `stoppedTurns`. .NET:
-    `ContextBuilder.Stopped`."""
+    """The note for each cancelled turn that is in the history, by turn id. A failed turn is not among them: it stays out
+    whole (`inclusion`). TypeScript: `stoppedTurns`. .NET: `ContextBuilder.Stopped`."""
     commands = {e.turn_id for e in entries if e.type == EntryTypes.USER_COMMAND and e.turn_id}
     notes: dict[str, str] = {}
     for turn_id, turn_status in _turn_statuses(entries).items():
@@ -357,8 +360,6 @@ def stopped_notes(entries: Sequence[TranscriptEntry]) -> dict[str, str]:
             continue
         if turn_status == TurnStatus.CANCELLED:
             notes[turn_id] = CANCELLED_NOTE
-        elif turn_status == TurnStatus.ERROR:
-            notes[turn_id] = ERROR_NOTE
     return notes
 
 

@@ -28,7 +28,7 @@ import pytest
 from fadenstack.agents.approvals import ApprovalDecision
 from fadenstack.agents.attachments import MessageAttachment
 from fadenstack.agents.builder import AppDescription
-from fadenstack.agents.context_builder import NO_TOOL_RESULT
+from fadenstack.agents.context_builder import CANCELLED_NOTE, NO_TOOL_RESULT
 from fadenstack.agents.events import NoticeRaised, TextDelta, ToolCallCompleted, ToolCallStarted, TurnCompleted
 from fadenstack.agents.session import (
     BYPASS_ENDED_NOTE,
@@ -728,7 +728,7 @@ async def test_a_stopped_turn_is_recorded_as_cancelled_and_goes_into_the_next_re
     sent = s.gateway.model_calls[-1].messages
     # No text had been recorded before the stop, so the stopped question and the next one are merged, the note after the first.
     assert sent[0]["role"] == "user"
-    assert sent[0]["content"].startswith("first\n\nThe person stopped your answer to this message before it finished;")
+    assert sent[0]["content"].startswith(f"first\n\n{CANCELLED_NOTE}")
     assert sent[0]["content"].endswith("\n\nsecond")
     assert all("tool_calls" not in m and m["role"] != "tool" for m in sent)
 

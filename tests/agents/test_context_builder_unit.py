@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from fadenstack.agents.context_builder import (
+    CANCELLED_NOTE,
     NO_TOOL_RESULT,
     PREVIEW_END,
     PREVIEW_LENGTH,
@@ -249,7 +250,9 @@ def test_the_previews_tail_names_the_call() -> None:
 # ---- the session rule -----------------------------------------------------------------------------------------------------
 
 
-def test_inclusion_leaves_out_a_commands_turn_and_a_refused_prompt_and_keeps_the_question_of_a_stopped_turn() -> None:
+def test_inclusion_leaves_out_a_commands_turn_a_refused_prompt_and_a_failed_turn_and_keeps_the_question_of_a_stopped_turn() -> (
+    None
+):
     entries = [
         entry(EntryTypes.USER_COMMAND, "cmd", {"name": "x"}),
         entry(EntryTypes.TURN_END, "cmd", {}, TurnStatus.OK),
@@ -265,7 +268,7 @@ def test_inclusion_leaves_out_a_commands_turn_and_a_refused_prompt_and_keeps_the
         entry(EntryTypes.USER_MESSAGE, "now", {"text": "f"}),  # no end, the newest: in progress
     ]
     included = inclusion(entries)
-    assert [included(e) for e in entries if e.type == EntryTypes.USER_MESSAGE] == [False, True, True, True, True, True]
+    assert [included(e) for e in entries if e.type == EntryTypes.USER_MESSAGE] == [False, False, True, True, True, True]
 
 
 def test_inclusion_keeps_only_the_question_of_a_refused_answer_and_takes_an_end_without_status_as_ok() -> None:
@@ -615,8 +618,7 @@ def test_a_note_in_the_middle_of_a_message_or_with_other_text_after_the_break_is
 
 # ---- stopped and failed turns ---------------------------------------------------------------------------------------------
 
-_CANCELLED = "The person stopped your answer to this message before it finished; its tool calls and results are not kept."
-_FAILED = "Your answer to this message failed before it finished; its tool calls and results are not kept."
+_CANCELLED = CANCELLED_NOTE
 
 
 def _call(call_id: str) -> dict[str, object]:
@@ -697,7 +699,7 @@ def test_an_older_turn_without_an_end_counts_as_stopped() -> None:
     assert _history(entries)[0] == {"role": "user", "content": "first\n\n" + _CANCELLED}
 
 
-def test_a_failed_turn_keeps_the_question_with_its_note_and_the_text() -> None:
+def test_a_failed_turn_stays_out_whole() -> None:
     entries = [
         entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
         entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "partial", "tool_calls": [_call("c1")]}),
@@ -705,11 +707,29 @@ def test_a_failed_turn_keeps_the_question_with_its_note_and_the_text() -> None:
         entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.ERROR),
         entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
     ]
-    assert _history(entries) == [
-        {"role": "user", "content": "first\n\n" + _FAILED},
-        {"role": "assistant", "content": "partial"},
-        {"role": "user", "content": "second"},
+    assert _history(entries) == [{"role": "user", "content": "second"}]
+
+
+def test_a_failed_turn_with_a_picture_and_an_answer_leaves_only_the_next_question() -> None:
+    entries = [
+        entry(
+            EntryTypes.USER_MESSAGE,
+            "t1",
+            {
+                "text": "Look.",
+                "attachments": [{"title": "p.png", "media_type": "image/png", "content": "data:image/png;base64,AAAA"}],
+            },
+        ),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "Looking", "tool_calls": []}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.ERROR),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
     ]
+    assert _history(entries) == [{"role": "user", "content": "second"}]
+
+
+def test_the_stop_note_speaks_in_the_apps_voice() -> None:
+    assert CANCELLED_NOTE.startswith("[Note from the app, not from the person: ")
+    assert CANCELLED_NOTE.endswith("Do not repeat or resume it unless the person asks again.]")
 
 
 def test_the_newest_turn_in_progress_goes_whole_without_a_note() -> None:
@@ -750,10 +770,10 @@ def test_a_stopped_turn_with_a_response_blocked_notice_keeps_only_the_question_w
         entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
         entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "refused text"}),
         entry(EntryTypes.GOVERNANCE_NOTICE, "t1", {"outcome": "response_blocked", "message": "no"}),
-        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.ERROR),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
         entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
     ]
-    assert _history(entries) == [{"role": "user", "content": f"first\n\n{_FAILED}\n\nsecond"}]
+    assert _history(entries) == [{"role": "user", "content": f"first\n\n{_CANCELLED}\n\nsecond"}]
 
 
 def test_a_stopped_turns_two_answers_become_one_message() -> None:

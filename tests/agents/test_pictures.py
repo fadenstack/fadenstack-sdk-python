@@ -148,17 +148,17 @@ def test_go_with_a_turn_the_app_closed_on_as_with_a_stopped_one_and_stay_with_th
     assert "not kept" in later[0].content[-1].text  # type: ignore[union-attr]
 
 
-def test_stay_with_the_question_of_a_turn_that_failed_with_its_note() -> None:
+def test_stay_with_the_question_of_a_stopped_turn_with_its_note() -> None:
     entries = [
         entry(
             EntryTypes.USER_MESSAGE,
             "t1",
             {"text": "broken", "attachments": [{"title": "P", "content": picture(1), "media_type": "image/png"}]},
         ),
-        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.ERROR),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
         *turn("t2", "next"),
     ]
     history = ContextBuilder().build(entries)
     assert history[0].role == "user"
     assert isinstance(history[0].content, list)
-    assert "failed before it finished" in history[0].content[-1].text  # type: ignore[union-attr]
+    assert "stopped your answer" in history[0].content[-1].text  # type: ignore[union-attr]
