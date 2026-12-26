@@ -28,7 +28,7 @@ import pytest
 from fadenstack.agents.approvals import ApprovalDecision
 from fadenstack.agents.attachments import MessageAttachment
 from fadenstack.agents.builder import AppDescription
-from fadenstack.agents.context_builder import NO_TOOL_RESULT
+from fadenstack.agents.context_builder import CANCELLED_NOTE, NO_TOOL_RESULT
 from fadenstack.agents.events import NoticeRaised, TextDelta, ToolCallCompleted, ToolCallStarted, TurnCompleted
 from fadenstack.agents.session import (
     BYPASS_ENDED_NOTE,
@@ -723,7 +723,7 @@ async def test_answers_the_gateways_approval_with_the_users_decision() -> None:
 # -- "stopping" --------------------------------------------------------------------------------------------------------------
 
 
-async def test_a_stopped_turn_is_recorded_as_cancelled_and_left_out_of_the_next_request() -> None:
+async def test_a_stopped_turn_is_recorded_as_cancelled_and_goes_into_the_next_request_with_a_note() -> None:
     s = await setup({"model": always(FakeReply(text="a long answer that streams slowly", delay=timedelta(milliseconds=20)))})
     session = await s.agent.start_session()
     seen: list[str] = []
@@ -742,7 +742,12 @@ async def test_a_stopped_turn_is_recorded_as_cancelled_and_left_out_of_the_next_
     assert session.is_running is False
     s.gateway.set_model(always(FakeReply(text="ok")))
     await session.send("second")
-    assert s.gateway.model_calls[-1].messages == [{"role": "user", "content": "second"}]
+    sent = s.gateway.model_calls[-1].messages
+    # No text had been recorded before the stop, so the stopped question and the next one are merged, the note after the first.
+    assert sent[0]["role"] == "user"
+    assert sent[0]["content"].startswith(f"first\n\n{CANCELLED_NOTE}")
+    assert sent[0]["content"].endswith("\n\nsecond")
+    assert all("tool_calls" not in m and m["role"] != "tool" for m in sent)
 
 
 async def test_leaving_the_stream_early_stops_the_turn() -> None:

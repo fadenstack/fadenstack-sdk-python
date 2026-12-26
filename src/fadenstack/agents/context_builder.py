@@ -164,8 +164,10 @@ PREVIEW_LENGTH: Final = 800
 
 
 class ContextBuilder:
-    """Builds a request's history from the transcript, with the session rule applied on the device: a refused prompt, a failed
-    or cancelled turn is left out whole; of a refused answer only the question stays; consecutive user messages are merged; and
+    """Builds a request's history from the transcript, with the session rule applied on the device: a refused prompt is left
+    out whole, as is a failed turn; of a cancelled turn only the question and the answer's text stay, with a note
+    on the question for the model, and none of its tool calls or results; of a refused answer only the question stays;
+    consecutive user messages are merged; and
     the oldest turns go when the history passes the budget. Pictures go with the newest messages only
     (`MAX_HISTORY_PICTURES`). TypeScript: `ContextBuilder`. .NET: `ContextBuilder`."""
 
@@ -240,6 +242,7 @@ class ContextBuilder:
         """The included turns as messages, in order, whether each has ended, and each tool call's name by its id (for a cut
         result's footer)."""
         included = inclusion(entries)
+        stopped = stopped_notes(entries)
         ended_ids = {e.turn_id for e in entries if e.type == EntryTypes.TURN_END and e.turn_id}
         with_pictures = _newest_pictures([e for e in entries if e.turn_id and included(e)])
         turns: list[list[ChatMessage]] = []
@@ -252,6 +255,15 @@ class ContextBuilder:
             message = to_message(entry, pictures=id(entry) in with_pictures)
             if message is None:
                 continue
+            note = stopped.get(entry.turn_id)
+            if note is not None:
+                if isinstance(message, AssistantMessage):
+                    # The text only: a call without its result (the turn was cut off) would be refused by a strict template.
+                    if not message.content:
+                        continue
+                    message = AssistantMessage(role="assistant", content=message.content)
+                elif isinstance(message, UserMessage):
+                    message = _with_message_note(message, note)
             if isinstance(message, AssistantMessage):
                 for call in message.tool_calls or []:
                     tools[call.id] = call.function.name
@@ -276,15 +288,27 @@ class ContextBuilder:
 
 def inclusion(entries: Sequence[TranscriptEntry]) -> Callable[[TranscriptEntry], bool]:
     """The session rule as a test of one entry: what of the transcript may reach the model at all. A host command's turn is
-    left out whole, as are a refused prompt, a failed or cancelled turn and an older turn without an end; of a refused answer
-    only the question stays. The history and `read_result` both follow it, so a read-back never reaches what the history never
-    carried. TypeScript: `inclusion`. .NET: `ContextBuilder.Inclusion`."""
-    status: dict[str, str] = {}
-    commands = {e.turn_id for e in entries if e.type == EntryTypes.USER_COMMAND and e.turn_id}
+    left out whole, as is a refused prompt and a failed turn; of a cancelled turn (an older turn without an end is cancelled)
+    only the question and the answer's text stay (`stopped_notes` names the turns; the history drops the answer's tool calls),
+    and no tool result, unless the turn has a governance notice that refused its prompt (left out whole) or its answer (only
+    the question stays); of a refused answer only the question stays. A failed turn stays out because the gateway often refuses
+    it for good (a picture or size rule of the organisation, ASVS 5.0 V16.5.2): sent again, it would fail every later request
+    of the chat. The history and `read_result` both follow it, so a read-back never reaches what the history never carried.
+    TypeScript: `inclusion`. .NET: `ContextBuilder.Inclusion`."""
+    status = _turn_statuses(entries)
+    # A refused prompt or answer never comes back through a turn that was then stopped: its notice decides.
+    refusals: dict[str, str] = {}
     for e in entries:
-        if e.type == EntryTypes.TURN_END and e.turn_id:
-            status[e.turn_id] = e.status if e.status is not None else TurnStatus.OK
-    newest = next((e.turn_id for e in reversed(entries) if e.turn_id), None)
+        if e.type == EntryTypes.GOVERNANCE_NOTICE and e.turn_id:
+            outcome = e.data.get("outcome")
+            if outcome == TurnStatus.PROMPT_BLOCKED:
+                refusals[e.turn_id] = TurnStatus.PROMPT_BLOCKED  # a refused prompt wins over a refused answer
+            elif outcome == TurnStatus.RESPONSE_BLOCKED and refusals.get(e.turn_id) != TurnStatus.PROMPT_BLOCKED:
+                refusals[e.turn_id] = TurnStatus.RESPONSE_BLOCKED
+    for turn_id, refusal in refusals.items():
+        if status.get(turn_id) in (TurnStatus.ERROR, TurnStatus.CANCELLED):
+            status[turn_id] = refusal
+    commands = {e.turn_id for e in entries if e.type == EntryTypes.USER_COMMAND and e.turn_id}
 
     def included(entry: TranscriptEntry) -> bool:
         # UI commands are local tool activity, not model turns. Replaying their results
@@ -292,13 +316,51 @@ def inclusion(entries: Sequence[TranscriptEntry]) -> Callable[[TranscriptEntry],
         if not entry.turn_id or entry.turn_id in commands:
             return False
         # The newest turn without an end is in progress: all of it. An older one was cut off (the app closed while
-        # it ran): left out as a cancelled one is, so no tool call goes without its result.
-        turn_status = status.get(entry.turn_id, TurnStatus.OK if entry.turn_id == newest else TurnStatus.CANCELLED)
-        if turn_status in (TurnStatus.PROMPT_BLOCKED, TurnStatus.ERROR, TurnStatus.CANCELLED):
+        # it ran): kept as a cancelled one is, without its tool calls and results.
+        turn_status = status.get(entry.turn_id, TurnStatus.OK)
+        if turn_status in (TurnStatus.PROMPT_BLOCKED, TurnStatus.ERROR):
             return False
+        if turn_status == TurnStatus.CANCELLED:
+            return entry.type in (EntryTypes.USER_MESSAGE, EntryTypes.ASSISTANT_MESSAGE)
         return turn_status != TurnStatus.RESPONSE_BLOCKED or entry.type == EntryTypes.USER_MESSAGE
 
     return included
+
+
+def _turn_statuses(entries: Sequence[TranscriptEntry]) -> dict[str, str]:
+    """How each turn ended. A turn without an end is in progress when it is the newest and cancelled otherwise."""
+    status: dict[str, str] = {}
+    for e in entries:
+        if e.type == EntryTypes.TURN_END and e.turn_id:
+            status[e.turn_id] = e.status if e.status is not None else TurnStatus.OK
+    newest = next((e.turn_id for e in reversed(entries) if e.turn_id), None)
+    for e in entries:
+        if e.turn_id and e.turn_id not in status:
+            status[e.turn_id] = TurnStatus.OK if e.turn_id == newest else TurnStatus.CANCELLED
+    return status
+
+
+CANCELLED_NOTE: Final = (
+    "[Note from the app, not from the person: the person stopped your answer to this message before it finished. "
+    "Its tool calls and results are not kept, and an action it started may or may not have run. "
+    "Do not repeat or resume it unless the person asks again.]"
+)
+"""The note on the question of a stopped turn (a cancelled one, or an older one without an end), in the app's voice. The
+answer's text stays while its calls and results go, so the note says an announced action may have run and must not be redone
+unasked. TypeScript: `CANCELLED_TURN_NOTE`. .NET: `ContextBuilder.StoppedNote`."""
+
+
+def stopped_notes(entries: Sequence[TranscriptEntry]) -> dict[str, str]:
+    """The note for each cancelled turn that is in the history, by turn id. A failed turn is not among them: it stays out
+    whole (`inclusion`). TypeScript: `stoppedTurns`. .NET: `ContextBuilder.Stopped`."""
+    commands = {e.turn_id for e in entries if e.type == EntryTypes.USER_COMMAND and e.turn_id}
+    notes: dict[str, str] = {}
+    for turn_id, turn_status in _turn_statuses(entries).items():
+        if turn_id in commands:
+            continue
+        if turn_status == TurnStatus.CANCELLED:
+            notes[turn_id] = CANCELLED_NOTE
+    return notes
 
 
 def _previews(turns: list[list[ChatMessage]], ended: Sequence[bool], tools: Mapping[str, str]) -> int:
@@ -324,6 +386,13 @@ def _previews(turns: list[list[ChatMessage]], ended: Sequence[bool], tools: Mapp
 
 NOTE_BREAK: Final = "\n\n"
 """What sets the note about dropped turns apart from the person's own words. .NET: `NoteBreak`."""
+
+
+def _with_message_note(message: UserMessage, note: str) -> UserMessage:
+    """One user message with `note` at its end, for the model only (the transcript keeps the text as written)."""
+    if isinstance(message.content, str):
+        return message.model_copy(update={"content": message.content + NOTE_BREAK + note})
+    return message.model_copy(update={"content": [*message.content, TextPart(type="text", text=NOTE_BREAK + note)]})
 
 
 def _with_note(messages: list[ChatMessage], note: str) -> None:
@@ -779,10 +848,21 @@ def _size_of(message: ChatMessage) -> int:
 
 
 def _merge(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
-    """Strict chat templates refuse roles that do not alternate: adjacent user messages become one."""
+    """Strict chat templates refuse roles that do not alternate: adjacent user messages become one. Adjacent answers with
+    text only (a stopped turn's, once its tool calls are taken off) become one too. .NET: `ContextBuilder.Merge`."""
     merged: list[ChatMessage] = []
     for message in messages:
         previous = merged[-1] if merged else None
+        if (
+            isinstance(previous, AssistantMessage)
+            and isinstance(message, AssistantMessage)
+            and not previous.tool_calls
+            and not message.tool_calls
+            and isinstance(previous.content, str)
+            and isinstance(message.content, str)
+        ):
+            merged[-1] = AssistantMessage(role="assistant", content=f"{previous.content}\n\n{message.content}")
+            continue
         if isinstance(previous, UserMessage) and isinstance(message, UserMessage):
             if isinstance(previous.content, str) and isinstance(message.content, str):
                 merged[-1] = UserMessage(role="user", content=f"{previous.content}\n\n{message.content}")
