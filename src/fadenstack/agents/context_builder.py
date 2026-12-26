@@ -164,8 +164,8 @@ PREVIEW_LENGTH: Final = 800
 
 
 class ContextBuilder:
-    """Builds a request's history from the transcript, with the session rule applied on the device: a refused prompt, a failed
-    or cancelled turn is left out whole; of a cancelled or failed turn only the question and the answer's text stay, with a note
+    """Builds a request's history from the transcript, with the session rule applied on the device: a refused prompt is left
+    out whole; of a cancelled or failed turn only the question and the answer's text stay, with a note
     on the question for the model, and none of its tool calls or results; of a refused answer only the question stays;
     consecutive user messages are merged; and
     the oldest turns go when the history passes the budget. Pictures go with the newest messages only
@@ -295,17 +295,17 @@ def inclusion(entries: Sequence[TranscriptEntry]) -> Callable[[TranscriptEntry],
     never reaches what the history never carried. TypeScript: `inclusion`. .NET: `ContextBuilder.Inclusion`."""
     status = _turn_statuses(entries)
     # A refused prompt or answer never comes back through a turn that was then stopped or failed: its notice decides.
+    refusals: dict[str, str] = {}
     for e in entries:
-        if (
-            e.type == EntryTypes.GOVERNANCE_NOTICE
-            and e.turn_id
-            and status.get(e.turn_id) in (TurnStatus.ERROR, TurnStatus.CANCELLED)
-        ):
+        if e.type == EntryTypes.GOVERNANCE_NOTICE and e.turn_id:
             outcome = e.data.get("outcome")
             if outcome == TurnStatus.PROMPT_BLOCKED:
-                status[e.turn_id] = TurnStatus.PROMPT_BLOCKED
-            elif outcome == TurnStatus.RESPONSE_BLOCKED:
-                status[e.turn_id] = TurnStatus.RESPONSE_BLOCKED
+                refusals[e.turn_id] = TurnStatus.PROMPT_BLOCKED  # a refused prompt wins over a refused answer
+            elif outcome == TurnStatus.RESPONSE_BLOCKED and refusals.get(e.turn_id) != TurnStatus.PROMPT_BLOCKED:
+                refusals[e.turn_id] = TurnStatus.RESPONSE_BLOCKED
+    for turn_id, refusal in refusals.items():
+        if status.get(turn_id) in (TurnStatus.ERROR, TurnStatus.CANCELLED):
+            status[turn_id] = refusal
     commands = {e.turn_id for e in entries if e.type == EntryTypes.USER_COMMAND and e.turn_id}
 
     def included(entry: TranscriptEntry) -> bool:
@@ -341,14 +341,15 @@ def _turn_statuses(entries: Sequence[TranscriptEntry]) -> dict[str, str]:
 CANCELLED_NOTE: Final = (
     "The person stopped your answer to this message before it finished; its tool calls and results are not kept."
 )
-"""The note on the question of a stopped turn (a cancelled one, or an older one without an end). .NET: `CancelledNote`."""
+"""The note on the question of a stopped turn (a cancelled one, or an older one without an end). TypeScript:
+`CANCELLED_TURN_NOTE`. .NET: `ContextBuilder.StoppedNote`."""
 ERROR_NOTE: Final = "Your answer to this message failed before it finished; its tool calls and results are not kept."
-"""The note on the question of a failed turn. .NET: `ErrorNote`."""
+"""The note on the question of a failed turn. TypeScript: `FAILED_TURN_NOTE`. .NET: `ContextBuilder.FailedNote`."""
 
 
 def stopped_notes(entries: Sequence[TranscriptEntry]) -> dict[str, str]:
-    """The note for each cancelled or failed turn that is in the history, by turn id. TypeScript: `stoppedNotes`. .NET:
-    `ContextBuilder.StoppedNotes`."""
+    """The note for each cancelled or failed turn that is in the history, by turn id. TypeScript: `stoppedTurns`. .NET:
+    `ContextBuilder.Stopped`."""
     commands = {e.turn_id for e in entries if e.type == EntryTypes.USER_COMMAND and e.turn_id}
     notes: dict[str, str] = {}
     for turn_id, turn_status in _turn_statuses(entries).items():
@@ -846,10 +847,21 @@ def _size_of(message: ChatMessage) -> int:
 
 
 def _merge(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
-    """Strict chat templates refuse roles that do not alternate: adjacent user messages become one."""
+    """Strict chat templates refuse roles that do not alternate: adjacent user messages become one. Adjacent answers with
+    text only (a stopped turn's, once its tool calls are taken off) become one too. .NET: `ContextBuilder.Merge`."""
     merged: list[ChatMessage] = []
     for message in messages:
         previous = merged[-1] if merged else None
+        if (
+            isinstance(previous, AssistantMessage)
+            and isinstance(message, AssistantMessage)
+            and not previous.tool_calls
+            and not message.tool_calls
+            and isinstance(previous.content, str)
+            and isinstance(message.content, str)
+        ):
+            merged[-1] = AssistantMessage(role="assistant", content=f"{previous.content}\n\n{message.content}")
+            continue
         if isinstance(previous, UserMessage) and isinstance(message, UserMessage):
             if isinstance(previous.content, str) and isinstance(message.content, str):
                 merged[-1] = UserMessage(role="user", content=f"{previous.content}\n\n{message.content}")

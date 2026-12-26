@@ -754,3 +754,30 @@ def test_a_stopped_turn_with_a_response_blocked_notice_keeps_only_the_question_w
         entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
     ]
     assert _history(entries) == [{"role": "user", "content": f"first\n\n{_FAILED}\n\nsecond"}]
+
+
+def test_a_stopped_turns_two_answers_become_one_message() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "first"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "Reading.", "tool_calls": [_call("c1")]}),
+        entry(EntryTypes.TOOL_COMPLETE, "t1", {"call_id": "c1", "result": "SECRET RESULT"}),
+        entry(EntryTypes.ASSISTANT_MESSAGE, "t1", {"text": "Now I see"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries) == [
+        {"role": "user", "content": "first\n\n" + _CANCELLED},
+        {"role": "assistant", "content": "Reading.\n\nNow I see"},
+        {"role": "user", "content": "second"},
+    ]
+
+
+def test_a_refused_prompt_wins_over_a_refused_answer_in_a_stopped_turn_whatever_their_order() -> None:
+    entries = [
+        entry(EntryTypes.USER_MESSAGE, "t1", {"text": "blocked"}),
+        entry(EntryTypes.GOVERNANCE_NOTICE, "t1", {"outcome": "response_blocked", "message": "no"}),
+        entry(EntryTypes.GOVERNANCE_NOTICE, "t1", {"outcome": "prompt_blocked", "message": "no"}),
+        entry(EntryTypes.TURN_END, "t1", {}, TurnStatus.CANCELLED),
+        entry(EntryTypes.USER_MESSAGE, "t2", {"text": "second"}),
+    ]
+    assert _history(entries) == [{"role": "user", "content": "second"}]
