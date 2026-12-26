@@ -462,7 +462,7 @@ MachinePolicy.UNREADABLE = _closed("The machine policy could not be read")
 # ---- the file ------------------------------------------------------------------------------------------------------------
 
 
-def _not_its(path: str) -> str | None:
+def _not_its(path: str) -> str | None:  # pyright: ignore[reportUnusedFunction]  # used on Windows only
     """This computer's check for `MachinePolicy.load` on Windows: below `%ProgramData%`."""
     if sys.platform != "win32":
         return f"{path}: this check is for Windows"  # not reached: load looks with look_posix there; never "IT's"
@@ -472,7 +472,7 @@ def _not_its(path: str) -> str | None:
         return f"{path}: its owner and permissions could not be read ({type(error).__name__})"
 
 
-def _folders_not_its(path: str) -> str | None:
+def _folders_not_its(path: str) -> str | None:  # pyright: ignore[reportUnusedFunction]  # used on Windows only
     """This computer's check on Windows of the folders above a file that cannot be read: below `%ProgramData%`."""
     if sys.platform != "win32":
         return f"{path}: this check is for Windows"  # not reached: load looks with look_posix there; never "IT's"
