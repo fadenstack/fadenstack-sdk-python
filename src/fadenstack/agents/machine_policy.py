@@ -188,8 +188,9 @@ class MachinePolicy:
     `builtinSkills`. .NET: `BuiltinSkills`."""
     accept_certificates: PolicyAccess = PolicyAccess.ALLOWED
     """Trusting a server certificate from an unknown authority in an app's connection step (`acceptCertificates`, sdk 0.3.5; the
-    .NET wizard's "Trust this server"): allowed when the policy does not say; `FORBIDDEN` leaves only the CA IT sets up, and so
-    does a value the SDK does not know. The key is read so one policy file serves every app. TypeScript: `acceptCertificates`.
+    .NET wizard's "Trust this server"): allowed when the policy does not say, forbidden by default where it names a server (IT's
+    CA counts there unless IT allows the step); `FORBIDDEN` leaves only the CA IT sets up, and so does a value the SDK does not
+    know. The key is read so one policy file serves every app. TypeScript: `acceptCertificates`.
     .NET: `AcceptCertificates`."""
     timestamping: TimestampingPolicy = TimestampingPolicy.ON
     """RFC 3161 time-stamps for records signed on the device (only a hash leaves the device; F10): on, off, or an own server."""
@@ -327,7 +328,7 @@ class MachinePolicy:
             skills=_rule(values, "skills", by_default_rule, warnings),
             web_search=_access(values, "webSearch", by_default, warnings),
             builtin_skills=_access(values, "builtinSkills", PolicyAccess.ALLOWED, warnings),
-            accept_certificates=_access(values, "acceptCertificates", PolicyAccess.ALLOWED, warnings),
+            accept_certificates=_access(values, "acceptCertificates", by_default, warnings),
             timestamping=_timestamps(values, warnings),
             chat_retention=_retention(values["chatRetention"], warnings) if "chatRetention" in values else None,
             content_logging=_access(values, "contentLogging", PolicyAccess.ALLOWED, warnings),

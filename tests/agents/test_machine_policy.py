@@ -63,9 +63,11 @@ def test_each_key_is_read_and_locked() -> None:
     assert policy.warnings == ()
 
 
-def test_trusting_a_server_certificate_in_a_connection_step_is_allowed_unless_the_policy_forbids_it() -> None:
+def test_trusting_a_server_certificate_in_a_connection_step_is_allowed_unless_the_policy_forbids_it_or_names_a_server() -> None:
     assert MachinePolicy.NONE.accept_certificates == PolicyAccess.ALLOWED
-    assert MachinePolicy.from_json('{"server":"https://ai.example.test"}').accept_certificates == PolicyAccess.ALLOWED
+    assert MachinePolicy.from_json('{"server":"https://ai.example.test"}').accept_certificates == PolicyAccess.FORBIDDEN
+    allowing = MachinePolicy.from_json('{"server":"https://ai.example.test","acceptCertificates":"allowed"}')
+    assert allowing.accept_certificates == PolicyAccess.ALLOWED
     assert MachinePolicy.from_json('{"acceptCertificates":"forbidden"}').accept_certificates == PolicyAccess.FORBIDDEN
     odd = MachinePolicy.from_json('{"acceptCertificates":"sometimes"}')
     assert odd.accept_certificates == PolicyAccess.FORBIDDEN
