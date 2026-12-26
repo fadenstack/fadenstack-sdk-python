@@ -31,6 +31,7 @@ snake_case names (`policy.plain_http`, `policy.web_search`).
 | `standalone` | `allowed`, `forbidden` | `forbidden` when `server` is set, else `allowed` |
 | `endpoints` | a list of allowed bases or origins (`https://llm.example`, `http://localhost:11434`) | any |
 | `plainHttp` | `allowed`, `forbidden`: plain http in the local network (this computer stays allowed) | `allowed` |
+| `acceptCertificates` | `allowed`, `forbidden`: whether an app's connection wizard may offer to trust a server's certificate. The SDK only reads it (`policy.accept_certificates`), so one policy file serves every app. | `forbidden` when `server` is set, else `allowed` |
 | `mcp` | `allowed`, `forbidden`, or a list of allowed local MCP sources | like `standalone` |
 | `skills` | `allowed`, `forbidden`, or a list of allowed skill folders | like `standalone` |
 | `webSearch` | `allowed`, `forbidden` | like `standalone` |
@@ -75,14 +76,17 @@ For all of them the policy holds a function off, never on: `allowed` or no key d
   for the app's log. A deployment by an administrator, Intune or a group policy passes. On macOS and Linux the SDK does not check the owner: it takes the app's
   policy folder to be root's alone, so put the file where only root can write.
 - **Unknown keys and values.** An unknown key is ignored and reported in `policy.warnings`. An unknown value of
-  `standalone`, `plainHttp`, `mcp`, `skills`, `webSearch`, `builtinSkills` or `contentLogging` narrows to `forbidden`.
+  `standalone`, `plainHttp`, `mcp`, `skills`, `webSearch`, `builtinSkills`, `contentLogging` or `acceptCertificates`
+  narrows to `forbidden`.
 - **A `server` that is not an http(s) address** is not used, and `policy.warnings` reports it. The defaults stay as with a
-  valid `server`: `standalone`, `mcp`, `skills` and `webSearch` are `forbidden`, unless the policy sets them.
+  valid `server`: `standalone`, `mcp`, `skills`, `webSearch` and `acceptCertificates` are `forbidden`, unless the
+  policy sets them.
 - **An `endpoints` value that is not a list** is read as an empty list and reported in `policy.warnings`. Then no
   endpoint is allowed, and `build()` refuses a standalone agent with `MachinePolicyError`.
 - **List entries.** In `endpoints`, `mcp` and `skills`, an entry that is not text, or is empty, is left out and reported.
 - **A file the SDK cannot parse or open** forbids standalone, local MCP, local skills, built-in skills, web search,
-  plain http and content logging. It also turns time-stamps off.
+  plain http and content logging. It also forbids trusting a server's certificate in the wizard and turns time-stamps
+  off.
 - **Comments and trailing commas** may be in the file, as the .NET SDK allows. For text that is not JSON,
   `MachinePolicy.from_json` raises a `ValueError`. `load` catches it and forbids.
 - **Check `policy.warnings` after loading a policy.** A warning names the key, never the value.
